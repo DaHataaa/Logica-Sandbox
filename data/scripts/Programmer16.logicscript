@@ -1,0 +1,100 @@
+OPENFILE "D:/Prog/Desktop/dhtRISC8/bin/prog.bin"
+
+
+int line
+int bit
+int addr
+int i = 0
+int cond = 0
+
+
+procedure switch_wr {
+    right 20
+    block = get
+    if (block == 5) remove
+    if (block == 0) set 5
+    left 20
+    sleep_ms 2
+return
+}
+
+procedure write_data_byte {
+    i = 0
+    loop:
+    if (FILE[line][bit] == 1) set 5
+    right
+    i = i + 1
+    bit = bit + 1
+    if (i < 8) goto loop
+    sleep_ms 10
+    return
+}
+        
+procedure write_addr {
+    i = 7
+    loop:
+    val = addr >> i
+    val = val & 1
+    if (val == 1) set 5
+    right
+    i = i - 1
+    if (i >= 0) goto loop
+    return
+}
+
+procedure clear {
+    i = 0
+    remove
+    loop:
+    left
+    remove
+    i = i + 1
+    if (i < 19) goto loop
+    return
+}
+switch_wr
+
+main_loop:
+cond = 0
+
+write_addr
+addr = addr + 1
+right 2
+
+bit = 0
+write_data_byte
+right
+
+set 5
+sleep_ms 2
+clear
+
+
+if (FILE[line][0] == 0) {cond = cond + 1}
+if (FILE[line][1] == 1) {cond = cond + 1}
+if (FILE[line][2] == 1) {cond = cond + 1}
+if (FILE[line][3] == 0) {cond = cond + 1}
+if (FILE[line][4] == 1) {cond = cond + 1}
+
+if (cond == 5) goto end_script
+
+
+write_addr
+addr = addr + 1
+right 2
+
+bit = 8
+write_data_byte
+right
+
+set 5
+sleep_ms 2
+clear
+
+
+line = line + 1
+goto main_loop
+
+
+end_script:
+switch_wr
