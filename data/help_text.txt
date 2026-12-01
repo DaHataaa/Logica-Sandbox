@@ -18,6 +18,12 @@ SELECTING
  R            - Clear selected area
  D            - Deselect
 
+BLOCK MANIPULATION
+ Ctrl+D       - Rotate selected/copied blocks CW
+ Ctrl+A       - Rotate selected/copied blocks CCW
+ Shift+D/A    - Flip selected/copied blocks horizontal
+ Shift+W/S    - Flip selected/copied blocks vertical
+
 KEYBOARD ONLY
  Arrows       - Mooving the cursor
  -/+ keys     - Zoom
@@ -28,8 +34,11 @@ MAP SAVING
  Ctrl+Shift+S - Save current map as a new one
 
 OTHER
+ Ctrl+Z       - Undo
+ Ctrl+Shift+Z - Redo
  F/LMC        - Edit Text block
  F3           - Show/hide Debug window
+ F2           - Open Scripts Menu
 
 
 TIPS:

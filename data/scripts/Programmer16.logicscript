@@ -14,7 +14,7 @@ procedure switch_wr {
     if (block == 5) remove
     if (block == 0) set 5
     left 20
-    sleep_ms 2
+    sleep_ms 1
 return
 }
 
@@ -26,7 +26,7 @@ procedure write_data_byte {
     i = i + 1
     bit = bit + 1
     if (i < 8) goto loop
-    sleep_ms 10
+    sleep_ms 2
     return
 }
         
@@ -66,7 +66,7 @@ write_data_byte
 right
 
 set 5
-sleep_ms 2
+sleep_us 100
 clear
 
 
@@ -88,7 +88,7 @@ write_data_byte
 right
 
 set 5
-sleep_ms 2
+sleep_us 100
 clear
 
 
