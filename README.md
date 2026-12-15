@@ -14,8 +14,6 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#запуск)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
-<img src="docs/demo.gif" alt="Logica-Sandbox — живое распространение сигнала" width="900">
-
 </div>
 
 ---
