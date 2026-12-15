@@ -29,11 +29,6 @@
 Никаких абстрактных диаграмм и симуляторов «на бумаге» — всё происходит в реальном времени,
 в редакторе, который приятно крутить мышкой.
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/a630d361-a606-46b8-9546-9f39ff16143d" alt="Редактор Logica-Sandbox" width="440">
-  <img src="https://github.com/user-attachments/assets/c2eca9d2-c4d6-4a4b-8831-e20a346c3631" alt="Библиотека интегральных схем" width="440">
-</p>
-
 ## Возможности
 
 | | |
