@@ -14,6 +14,8 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#запуск)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
+<img src="docs/demo.gif" alt="Logica-Sandbox — живое распространение сигнала" width="900">
+
 </div>
 
 ---
@@ -26,11 +28,6 @@
 
 Никаких абстрактных диаграмм и симуляторов «на бумаге» — всё происходит в реальном времени,
 в редакторе, который приятно крутить мышкой.
-
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/a630d361-a606-46b8-9546-9f39ff16143d" alt="Редактор Logica-Sandbox" width="440">
-  <img src="https://github.com/user-attachments/assets/c2eca9d2-c4d6-4a4b-8831-e20a346c3631" alt="Библиотека интегральных схем" width="440">
-</p>
 
 ## Возможности
 
