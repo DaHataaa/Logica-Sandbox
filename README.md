@@ -303,21 +303,24 @@ Logica-Sandbox/
 ├─ src/main/resources/native/windows-x64/logiccore.dll
 ├─ data/                карты, схемы, скрипты, звуки, текстурпаки, конфиг
 ├─ docs/demo.gif        анимированный превью-ролик
+├─ native/              C++/JNI ядро: src/logiccore.cpp, build.ps1, windows-x64/logiccore.dll
 ├─ tools/               Python-утилиты для сборки карт/ROM/CPU-схем
 ├─ pom.xml              JavaFX 21.0.3 · Gson 2.10.1 · shade-plugin
 └─ LICENSE              MIT
 ```
 
-Рядом лежит **`Logica-Sandbox-Native/`** — исходники C++/JNI ядра и `build.ps1`:
+Исходники и готовая DLL нативного ядра лежат прямо в проекте — в папке **`native/`**:
 
 ```text
-Logica-Sandbox-Native/
-├─ src/logiccore.cpp    ядро + JNI + интегральные схемы
-├─ build.ps1            сборка DLL портативным Zig и копирование в ресурсы
-├─ build/logiccore.dll  собранная библиотека
-├─ _pydeps/ziglang/     портативный Zig
-└─ README.md
+native/
+├─ src/logiccore.cpp          ядро + JNI + интегральные схемы
+├─ build.ps1                  сборка DLL и копирование в ресурсы проекта
+├─ windows-x64/logiccore.dll  готовая библиотека (дублируется в src/main/resources)
+└─ README.md                  заметки по сборке и подключению
 ```
+
+DLL из `native/windows-x64/` автоматически попадает в `src/main/resources/native/windows-x64/logiccore.dll`,
+а оттуда — в jar как `/native/windows-x64/logiccore.dll`.
 
 </details>
 
@@ -335,21 +338,27 @@ mvn clean package
 ### Пересборка нативного ядра
 
 ```powershell
-cd ..\Logica-Sandbox-Native
-powershell -ExecutionPolicy Bypass -File build.ps1
+powershell -ExecutionPolicy Bypass -File native\build.ps1
 ```
 
-Скрипт собирает `logiccore.dll` через портативный Zig (`x86_64-windows-gnu`, по умолчанию
-`-mcpu=znver1 -O3 -funroll-loops`) и копирует её в
-`Logica-Sandbox/src/main/resources/native/windows-x64/logiccore.dll` и `target/classes`.
+Скрипт собирает `logiccore.dll` через Zig (`x86_64-windows-gnu`, по умолчанию
+`-mcpu=znver1 -O3 -funroll-loops`), кладёт результат в `native\windows-x64\logiccore.dll`
+и копирует его в `src\main\resources\native\windows-x64\logiccore.dll`, а если проект уже
+собирался — ещё и в `target\classes\native\windows-x64\logiccore.dll`.
 
 Для другого CPU:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1 -Cpu baseline
+powershell -ExecutionPolicy Bypass -File native\build.ps1 -Cpu baseline
 ```
 
-Нужен JDK с `include/jni.h` (`-JdkHome` в `build.ps1`).
+Нужен JDK с `include/jni.h` (`-JdkHome` в `build.ps1`). Zig ищется в
+`native\_pydeps\ziglang\zig.exe`, затем в соседнем `Logica-Sandbox-Native\_pydeps\ziglang\zig.exe`,
+затем в `PATH`. Поставить портативный Zig в проект:
+
+```powershell
+python -m pip install --target native\_pydeps ziglang
+```
 
 ### Exe через jpackage
 

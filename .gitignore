@@ -36,3 +36,9 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### Native / runtime ###
+data/native/
+native/_pydeps/
+hs_err_pid*.log
+replay_pid*.log
