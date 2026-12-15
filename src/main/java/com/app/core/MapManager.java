@@ -3,6 +3,7 @@ package com.app.core;
 import com.app.Config;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
@@ -99,7 +100,7 @@ public class MapManager {
 
         boolean readingData = false;
 
-        try (BufferedReader reader = new BufferedReader(new FileReader(file.toFile()))) {
+        try (BufferedReader reader = new BufferedReader(new FileReader(file.toFile(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 line = line.trim();
@@ -177,10 +178,10 @@ public class MapManager {
 
     public static boolean saveMap(String name, World world) {
         Path file = MAPS_DIR.resolve(sanitizeFilename(name) + ".logicmap");
-        try (PrintWriter writer = new PrintWriter(new FileWriter(file.toFile()))) {
+        try (PrintWriter writer = new PrintWriter(new FileWriter(file.toFile(), StandardCharsets.UTF_8))) {
             int size = world.getSize();
             int layers = world.getLayers();
-            writer.println("#LOGICMAP v1.0");
+            writer.println("#LOGICMAP v1.1");
             writer.println("size=" + size);
             writer.println("layers=" + layers);
             writer.println("---");
@@ -192,7 +193,7 @@ public class MapManager {
                     for (int x = 0; x < size; x++) {
                         int idx = world.getIdx(layer, x, y);
                         int t = world.blockTypes[idx];
-                        if (t == World.TYPE_EMPTY) {
+                        if (t == World.TYPE_EMPTY || t == World.TYPE_CIRCUIT) {
                             line.append("0");
                         } else if (t == World.TYPE_POWER) {
                             line.append("power");
@@ -215,6 +216,16 @@ public class MapManager {
                 }
                 writer.println("---");
             }
+
+            // Встроенные снимки размещённых интегральных схем (карта самодостаточна).
+            java.util.List<com.app.circuit.CircuitInstance> insts = world.getCircuitsSnapshot();
+            if (!insts.isEmpty()) {
+                writer.println("#circuits");
+                com.google.gson.Gson gson = new com.google.gson.Gson();
+                for (com.app.circuit.CircuitInstance ci : insts) {
+                    writer.println("@inst " + gson.toJson(ci));
+                }
+            }
             System.out.println("Map saved: " + file);
             return true;
         } catch (IOException e) {
@@ -227,22 +238,51 @@ public class MapManager {
         Path file = MAPS_DIR.resolve(sanitizeFilename(name) + ".logicmap");
         if (!Files.exists(file)) return false;
 
-        try (BufferedReader reader = new BufferedReader(new FileReader(file.toFile()))) {
+        try (BufferedReader reader = new BufferedReader(new FileReader(file.toFile(), StandardCharsets.UTF_8))) {
             String line;
             int size = -1;
             int layers = -1;
             int currentLayer = -1;
             int currentY = 0;
             boolean readingData = false;
+            boolean readingCircuits = false;
             int blocksLoaded = 0;
+            com.google.gson.Gson gson = new com.google.gson.Gson();
 
             world.clear();
 
             while ((line = reader.readLine()) != null) {
                 line = line.trim();
+                if (line.isEmpty()) continue;
                 if (line.startsWith("#LOGICMAP")) continue;
+
+                if (readingCircuits) {
+                    if (line.startsWith("@inst ")) {
+                        try {
+                            com.app.circuit.CircuitInstance ci =
+                                    gson.fromJson(line.substring(6), com.app.circuit.CircuitInstance.class);
+                            if (ci != null && ci.def != null && ci.def.blocks != null
+                                    && ci.def.width > 0 && ci.def.height > 0
+                                    && ci.layer >= 0 && ci.layer < layers
+                                    && world.canPlaceCircuit(ci.def, ci.rotation, ci.layer, ci.x, ci.y)) {
+                                if (ci.def.ports == null) ci.def.ports = new java.util.ArrayList<>();
+                                world.registerCircuit(ci);
+                            }
+                        } catch (Exception ex) {
+                            System.err.println("Failed to load circuit instance: " + ex.getMessage());
+                        }
+                    }
+                    continue;
+                }
+
                 if (line.startsWith("size=")) { size = Integer.parseInt(line.substring(5)); continue; }
                 if (line.startsWith("layers=")) { layers = Integer.parseInt(line.substring(7)); continue; }
+
+                if (line.equals("#circuits")) {
+                    readingData = false;
+                    readingCircuits = true;
+                    continue;
+                }
                 if (line.equals("---")) {
                     if (readingData) { readingData = false; currentLayer++; currentY = 0; }
                     else { readingData = true; currentLayer = 0; currentY = 0; }
@@ -270,18 +310,22 @@ public class MapManager {
             }
 
             // Синхронизация сигналов
-            for (int l = 0; l < layers; l++) {
-                for (int y = 0; y < size; y++) {
-                    for (int x = 0; x < size; x++) {
-                        int idx = world.getIdx(l, x, y);
-                        if (world.blockTypes[idx] == World.TYPE_EMPTY) continue;
-                        boolean state = world.blockStates[idx];
-                        world.setSignal(l, x, y, state);
+            if (size > 0 && layers > 0) {
+                for (int l = 0; l < layers; l++) {
+                    for (int y = 0; y < size; y++) {
+                        for (int x = 0; x < size; x++) {
+                            int idx = world.getIdx(l, x, y);
+                            if (world.blockTypes[idx] == World.TYPE_EMPTY
+                                    || world.blockTypes[idx] == World.TYPE_CIRCUIT) continue;
+                            boolean state = world.blockStates[idx];
+                            world.setSignal(l, x, y, state);
+                        }
                     }
                 }
             }
             return true;
-        } catch (IOException e) {
+        } catch (Exception e) {
+            System.err.println("Failed to load map: " + e.getMessage());
             return false;
         }
     }
@@ -293,13 +337,14 @@ public class MapManager {
             if (!Files.exists(MAPS_DIR)) {
                 Files.createDirectories(MAPS_DIR);
             }
-            Files.list(MAPS_DIR)
-                    .filter(p -> p.toString().endsWith(".logicmap"))
-                    .forEach(p -> {
-                        String name = p.getFileName().toString();
-                        name = name.substring(0, name.length() - 9);
-                        maps.add(name);
-                    });
+            try (java.util.stream.Stream<Path> stream = Files.list(MAPS_DIR)) {
+                stream.filter(p -> p.toString().endsWith(".logicmap"))
+                        .forEach(p -> {
+                            String name = p.getFileName().toString();
+                            name = name.substring(0, name.length() - 9);
+                            maps.add(name);
+                        });
+            }
         } catch (IOException e) {
             System.err.println("Failed to list maps: " + e.getMessage());
         }

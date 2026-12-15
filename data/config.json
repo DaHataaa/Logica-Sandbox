@@ -22,5 +22,6 @@
   "editor_volume": 100,
   "debug_overlay": false,
   "debug_sample_every": 10,
-  "debug_avg_window": 1000
+  "debug_avg_window": 1000,
+  "circuit_preview_min_px": 384
 }

@@ -13,6 +13,8 @@ public class Camera {
     private final int worldSizePx;
     private final double minZoom;
     private final double maxZoom;
+    private final int minCellScreen;
+    private final int maxCellScreen;
     private final int baseCellSize;
 
     // Для инерции зума
@@ -37,10 +39,14 @@ public class Camera {
         this.viewportHeight = viewportHeight;
 
         Config config = Config.getInstance();
-        this.minZoom = (double) config.getCellSizeMin() / baseCellSize;
-        this.maxZoom = (double) config.getCellSizeMax() / baseCellSize;
-        this.zoom = 1.0;
-        this.targetZoom = 1.0;
+        this.minCellScreen = Math.max(1, config.getCellSizeMin());
+        this.maxCellScreen = Math.max(this.minCellScreen, config.getCellSizeMax());
+        this.minZoom = (double) minCellScreen / baseCellSize;
+        this.maxZoom = (double) maxCellScreen / baseCellSize;
+        // Клетка на экране всегда целое число пикселей — спрайты и сетка не «плывут» и не дают щелей
+        double initialZoom = snapZoom(1.0);
+        this.zoom = initialZoom;
+        this.targetZoom = initialZoom;
 
         this.x = (worldSizePx - viewportWidth) / 2.0;
         this.y = (worldSizePx - viewportHeight) / 2.0;
@@ -77,8 +83,16 @@ public class Camera {
         inertiaTimer.start();
     }
 
+    private double snapZoom(double z) {
+        double cell = Math.round(z * baseCellSize);
+        if (cell < minCellScreen) cell = minCellScreen;
+        if (cell > maxCellScreen) cell = maxCellScreen;
+        return cell / baseCellSize;
+    }
+
     private void applyZoom(double newZoom, double mouseScreenX, double mouseScreenY) {
-        if (Math.abs(newZoom - zoom) < 0.0001) return;
+        newZoom = snapZoom(newZoom);
+        if (Math.abs(newZoom - zoom) < 1e-9) return;
 
         double worldX = screenToWorldX(mouseScreenX);
         double worldY = screenToWorldY(mouseScreenY);
@@ -130,19 +144,21 @@ public class Camera {
     }
 
     private void zoomAt(double factor, double screenX, double screenY, double impulse) {
-        double newZoom = zoom * factor;
+        double curCell = baseCellSize * zoom;
+        double newCell = Math.round(curCell * factor);
+        if (factor > 1.0 && newCell <= curCell) newCell = curCell + 1.0;
+        if (factor < 1.0 && newCell >= curCell) newCell = curCell - 1.0;
+        if (newCell < minCellScreen) newCell = minCellScreen;
+        if (newCell > maxCellScreen) newCell = maxCellScreen;
 
-        if (newZoom < minZoom) newZoom = minZoom;
-        if (newZoom > maxZoom) newZoom = maxZoom;
-
-        if (Math.abs(newZoom - zoom) < 0.0001) return;
+        double newZoom = newCell / baseCellSize;
+        if (Math.abs(newZoom - zoom) < 1e-9) return;
 
         lastMouseScreenX = screenX;
         lastMouseScreenY = screenY;
 
-        double zoomDelta = newZoom - zoom;
-        addZoomInertia(zoomDelta * impulse, screenX, screenY);
-
+        // Шаг зума — целое число пикселей на клетку, поэтому инерция не нужна:
+        // она бы только давала лишние рывки на 1 px.
         applyZoom(newZoom, screenX, screenY);
     }
 

@@ -83,14 +83,14 @@ public class BlockPalette extends VBox {
         createSimulationStatus();
         createLayerDisplay();
 
-        sceneProperty().addListener((obs, old, newScene) -> {
-            if (newScene != null) {
-                newScene.heightProperty().addListener((h, oldH, newH) -> resizePalette());
-                resizePalette();
-            }
-        });
+        // Слушаем собственную высоту, а не сцену: сцена одна на всё приложение,
+        // и внешние слушатели не давали бы старым палитрам собираться GC.
+        heightProperty().addListener((h, oldH, newH) -> resizePalette());
         parentProperty().addListener((obs, old, newParent) -> {
             if (newParent != null) resizePalette();
+        });
+        sceneProperty().addListener((obs, old, newScene) -> {
+            if (newScene != null) resizePalette();
         });
     }
 
@@ -341,7 +341,7 @@ public class BlockPalette extends VBox {
 
     private void resizePalette() {
         if (getScene() == null) return;
-        double sceneHeight = getScene().getHeight();
+        double sceneHeight = getHeight() > 0 ? getHeight() : getScene().getHeight();
         double availableHeight = sceneHeight - 320;
         int totalIcons = blockTypes.length;
         int spacing = 10;

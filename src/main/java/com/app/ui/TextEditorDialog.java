@@ -140,8 +140,15 @@ public class TextEditorDialog {
                         "-fx-background-color: " + colors.getBridge() + ";" +
                         "-fx-text-fill: " + colors.getBackground() + ";" +
                         "-fx-background-radius: 4;" +
-                        "-fx-padding: 6 16;"
+                        "-fx-padding: 6 16;" +
+                        "-fx-min-width: 96;" +
+                        "-fx-min-height: 34;" +
+                        "-fx-pref-height: 34;" +
+                        "-fx-background-insets: 0;" +
+                        "-fx-focus-color: transparent;" +
+                        "-fx-faint-focus-color: transparent;" +
+                        "-fx-cursor: hand;"
         );
-        btn.setMinWidth(90);
+        btn.setMinWidth(96);
     }
 }

@@ -44,6 +44,7 @@ public class AudioManager {
     private long selectingSrcMod;
     private Path selectingCacheDir;
     private volatile double selectingVolume = 1.0;
+    private volatile Thread prewarmThread;
 
     private volatile boolean masterMuted = false;
     private volatile boolean uiClickMuted = false;
@@ -62,6 +63,17 @@ public class AudioManager {
     }
 
     public synchronized void reload() {
+        Thread oldPrewarm = prewarmThread;
+        if (oldPrewarm != null) {
+            oldPrewarm.interrupt();
+            prewarmThread = null;
+        }
+        for (AudioClip clip : clips.values()) {
+            try { clip.stop(); } catch (Exception ignored) {}
+        }
+        for (AudioClip clip : selectingPitchClips.values()) {
+            try { if (clip != null) clip.stop(); } catch (Exception ignored) {}
+        }
         clips.clear();
         normalizationGains.clear();
         selectingPitchClips.clear();
@@ -163,7 +175,7 @@ public class AudioManager {
         this.selectingCacheDir = cacheDir;
     }
 
-    private AudioClip getOrCreateSelectingClip(int quantKey) {
+    private synchronized AudioClip getOrCreateSelectingClip(int quantKey) {
         AudioClip cached = selectingPitchClips.get(quantKey);
         if (cached != null) return cached;
 
@@ -214,31 +226,38 @@ public class AudioManager {
     private void prewarmPitchFilesAsync() {
         if (selectingPcm == null || selectingCacheDir == null) return;
 
+        Thread old = prewarmThread;
+        if (old != null && old.isAlive()) old.interrupt();
         Thread t = new Thread(() -> {
             int kMin = PITCH_KEY_MIN;
             int kMax = (int) Math.round(Math.min(MAX_RATE, PREWARM_MAX_RATE) / PITCH_QUANTUM);
             int generated = 0;
-            for (int k = kMin; k <= kMax; k++) {
-                if (Thread.currentThread().isInterrupted()) return;
-                try {
-                    Path out = selectingCacheDir.resolve("selecting_r" + k + ".wav");
-                    boolean needGen = !Files.exists(out);
-                    if (!needGen) {
-                        long outMod = Files.getLastModifiedTime(out).toMillis();
-                        needGen = outMod < selectingSrcMod;
-                    }
-                    if (!needGen) continue;
-                    writeResampled(out, k * PITCH_QUANTUM);
-                    generated++;
-                } catch (Exception ignored) {}
-            }
-            if (generated > 0) {
-                System.out.println("Pitch prewarm: generated " + generated
-                        + " selecting_r*.wav files ("
-                        + kMin * PITCH_QUANTUM + ".." + kMax * PITCH_QUANTUM + ")");
+            try {
+                for (int k = kMin; k <= kMax; k++) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    try {
+                        Path out = selectingCacheDir.resolve("selecting_r" + k + ".wav");
+                        boolean needGen = !Files.exists(out);
+                        if (!needGen) {
+                            long outMod = Files.getLastModifiedTime(out).toMillis();
+                            needGen = outMod < selectingSrcMod;
+                        }
+                        if (!needGen) continue;
+                        writeResampled(out, k * PITCH_QUANTUM);
+                        generated++;
+                    } catch (Exception ignored) {}
+                }
+                if (generated > 0) {
+                    System.out.println("Pitch prewarm: generated " + generated
+                            + " selecting_r*.wav files ("
+                            + kMin * PITCH_QUANTUM + ".." + kMax * PITCH_QUANTUM + ")");
+                }
+            } finally {
+                if (prewarmThread == Thread.currentThread()) prewarmThread = null;
             }
         }, "pitch-prewarm");
         t.setDaemon(true);
+        prewarmThread = t;
         t.start();
     }
 

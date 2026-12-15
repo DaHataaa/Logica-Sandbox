@@ -42,9 +42,10 @@ public class TexturepackManager {
             if (!Files.exists(TEXTUREPACKS_DIR)) {
                 Files.createDirectories(TEXTUREPACKS_DIR);
             }
-            Files.list(TEXTUREPACKS_DIR)
-                    .filter(Files::isDirectory)
-                    .forEach(p -> texpacks.add(p.getFileName().toString()));
+            try (java.util.stream.Stream<Path> stream = Files.list(TEXTUREPACKS_DIR)) {
+                stream.filter(Files::isDirectory)
+                        .forEach(p -> texpacks.add(p.getFileName().toString()));
+            }
         } catch (IOException e) {
             System.err.println("Failed to list texturepacks: " + e.getMessage());
         }

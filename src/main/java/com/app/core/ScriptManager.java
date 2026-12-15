@@ -3,6 +3,7 @@ package com.app.core;
 import com.app.Config;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +24,7 @@ public class ScriptManager {
             for (Path p : ds) {
                 String n = p.getFileName().toString();
                 n = n.substring(0, n.length() - EXT.length());
-                out.add(new Script(n, new String(Files.readAllBytes(p))));
+                out.add(new Script(n, new String(Files.readAllBytes(p), StandardCharsets.UTF_8)));
             }
         } catch (IOException e) { System.err.println("loadAll: " + e.getMessage()); }
         out.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
@@ -32,7 +33,7 @@ public class ScriptManager {
 
     public static boolean save(Script s) {
         try {
-            Files.write(DIR.resolve(sanitize(s.getName()) + EXT), s.getCode().getBytes());
+            Files.write(DIR.resolve(sanitize(s.getName()) + EXT), s.getCode().getBytes(StandardCharsets.UTF_8));
             return true;
         } catch (IOException e) { System.err.println("save: " + e.getMessage()); return false; }
     }

@@ -79,4 +79,12 @@ public class MasterState {
         }
         return new BorderPane();
     }
+
+    public void shutdown() {
+        if (currentState != null) {
+            try { currentState.exit(); } catch (Exception ignored) {}
+            currentState = null;
+            nextState = null;
+        }
+    }
 }

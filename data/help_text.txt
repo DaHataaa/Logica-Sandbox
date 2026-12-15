@@ -1,46 +1,39 @@
-BLOCK PLACING
+BLOCKS
  1-0          - Block choosing
  WASD         - Block direction
- LMC          - Place chosen block
+ LMC / F      - Place chosen block
  R            - Delete block
 
 NAVIGATION
- RMC+drag     - Moving
+ RMC+drag     - Move camera
  MouseWheel   - Zoom
- T            - Layer Up
- G            - Layer Down
+ T / G        - Layer up / down
 
-SELECTING
+SELECTION
  E+drag       - Select area
- C            - Copy selected area
- V            - Paste selected area
- X            - Cut selected area
+ C / V / X    - Copy / paste / cut
  R            - Clear selected area
  D            - Deselect
-
-BLOCK MANIPULATION
- Ctrl+D       - Rotate selected/copied blocks CW
- Ctrl+A       - Rotate selected/copied blocks CCW
- Shift+D/A    - Flip selected/copied blocks horizontal
- Shift+W/S    - Flip selected/copied blocks vertical
+ Ctrl+D/A     - Rotate CW / CCW
+ Shift+WASD   - Flip
 
 KEYBOARD ONLY
- Arrows       - Mooving the cursor
- -/+ keys     - Zoom
- F            - Place chosen blook
+ Arrows       - Move cursor
+ -/+          - Zoom
+ F            - Place chosen block
 
-MAP SAVING
- Ctrl+S       - Save current map if exists
- Ctrl+Shift+S - Save current map as a new one
+MAPS & SCRIPTS
+ Ctrl+S       - Save map
+ Ctrl+Shift+S - Save map as new
+ F2           - Scripts menu
+ F4           - Circuit library
+ Ctrl+I       - Create circuit
 
 OTHER
- Ctrl+Z       - Undo
- Ctrl+Shift+Z - Redo
- F/LMC        - Edit Text block
- F3           - Show/hide Debug window
- F2           - Open Scripts Menu
+ Ctrl+Z/Shift+Z - Undo / redo
+ Space        - Pause / resume
+ F3           - Debug overlay
+ H            - Help
 
-
-TIPS:
- - Type "-1" or "max" in SIM. Speed field to disable the TPS limit
- - There are no tips else
+TIPS
+ - Type "-1" or "max" in SIM. Speed for no TPS limit

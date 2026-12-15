@@ -20,25 +20,42 @@ public class MenuBackgroundRenderer {
     private static final Map<String, WritableImage> IMAGE_CACHE = new HashMap<>();
 
     private static final double FILL_CHANCE = 0.3;
-    private static final double ALPHA = 0.18;
+    private static final double ALPHA = 0.1;
+    private static final double GRID_ALPHA = 0.1;
 
+    // защита от рекурсивного/повторного вызова во время отрисовки
+    private static boolean rendering = false;
+
+    public static void clearCache() {
+        IMAGE_CACHE.clear();
+    }
 
     public static void draw(Canvas canvas, ColorConfig colors) {
         double w = canvas.getWidth();
         double h = canvas.getHeight();
         if (w <= 0 || h <= 0) return;
 
+        if (rendering) return;
+        rendering = true;
+        try {
+            drawInternal(canvas, colors, w, h);
+        } finally {
+            rendering = false;
+        }
+    }
+
+    private static void drawInternal(Canvas canvas, ColorConfig colors, double w, double h) {
         GraphicsContext gc = canvas.getGraphicsContext2D();
 
         gc.setGlobalAlpha(1.0);
         gc.setFill(Color.web(colors.getBackground()));
         gc.fillRect(0, 0, w, h);
 
-        gc.setGlobalAlpha(ALPHA);
-
         int cols = (int) Math.ceil(w / CELL_SIZE) + 1;
         int rows = (int) Math.ceil(h / CELL_SIZE) + 1;
 
+        // ===== сетка (своя alpha — не зависит от ALPHA спрайтов) =====
+        gc.setGlobalAlpha(GRID_ALPHA);
         gc.setStroke(Color.web(colors.getGrid()));
         gc.setLineWidth(1);
         for (int x = 0; x <= cols; x++) {
@@ -49,6 +66,9 @@ public class MenuBackgroundRenderer {
             double py = y * CELL_SIZE;
             gc.strokeLine(0, py, w, py);
         }
+
+        // ===== спрайты =====
+        gc.setGlobalAlpha(ALPHA);
 
         SpriteManager sm = SpriteManager.getInstance();
         String texpack = sm.getCurrentTexturepack();

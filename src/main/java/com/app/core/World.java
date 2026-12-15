@@ -1,6 +1,13 @@
 package com.app.core;
 
 import com.app.Config;
+import com.app.circuit.CircuitDefinition;
+import com.app.circuit.CircuitInstance;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 public class World {
     private final int size;
@@ -19,6 +26,18 @@ public class World {
 
     private int currentLayer;
 
+    // Ревизии для кэша рендерера: сигналы меняются чаще, чем блоки.
+    private volatile int renderRevision = 0;
+    private volatile int blocksRevision = 0;
+    private volatile int circuitsRevision = 0;
+
+    public int getRenderRevision() { return renderRevision; }
+    public int getBlocksRevision() { return blocksRevision; }
+    public int getCircuitsRevision() { return circuitsRevision; }
+    public void bumpRenderRevision() { renderRevision++; }
+    private void bumpBlocks() { blocksRevision++; renderRevision++; }
+    private void bumpCircuits() { circuitsRevision++; renderRevision++; }
+
     // Константы типов блоков
     public static final int TYPE_EMPTY = 0;
     public static final int TYPE_ARROW = 1;
@@ -31,10 +50,17 @@ public class World {
     public static final int TYPE_GETTER = 8;
     public static final int TYPE_PEG = 9;
     public static final int TYPE_TEXT = 10;
+    public static final int TYPE_CIRCUIT = 11;
 
     public static final String[] TYPE_NAMES = {
-            "0", "arrow", "and", "or", "xor", "not", "bridge", "power", "getter", "peg", "text"
+            "0", "arrow", "and", "or", "xor", "not", "bridge", "power", "getter", "peg", "text", "circuit"
     };
+
+    // === Размещённые интегральные схемы ===
+    private final LinkedHashMap<Integer, CircuitInstance> circuits = new LinkedHashMap<>();
+    private final int[] circuitOwner; // id экземпляра схемы или -1
+    private int nextCircuitId = 1;
+    public final Object circuitLock = new Object();
 
     public static final String DEFAULT_TEXT_TRUE = "TRUE";
     public static final String DEFAULT_TEXT_FALSE = "FALSE";
@@ -53,6 +79,8 @@ public class World {
         this.blockDirs = new int[capacity];
         this.blockStates = new boolean[capacity];
         this.blockTexts = new String[capacity];
+        this.circuitOwner = new int[capacity];
+        Arrays.fill(this.circuitOwner, -1);
         this.currentLayer = 0;
         clear();
     }
@@ -69,12 +97,21 @@ public class World {
             blockDirs[i] = 0;
             blockStates[i] = false;
             blockTexts[i] = null;
+            circuitOwner[i] = -1;
         }
+        synchronized (circuitLock) {
+            circuits.clear();
+            nextCircuitId = 1;
+        }
+        bumpBlocks();
+        bumpCircuits();
     }
 
     public void setBlock(int layer, int x, int y, String blockType) {
         if (!isValid(layer, x, y)) return;
         int idx = getIdx(layer, x, y);
+        if (blockTypes[idx] == TYPE_CIRCUIT) return; // клетка занята схемой
+        bumpBlocks();
 
         blocks[idx] = blockType;
         blockTexts[idx] = null;
@@ -187,11 +224,14 @@ public class World {
         blockStates[idx] = state;
         blockDirs[idx] = dirIndex;
         signals[idx] = state;
+        bumpBlocks();
     }
 
     public void removeBlock(int layer, int x, int y) {
         if (!isValid(layer, x, y)) return;
         int idx = getIdx(layer, x, y);
+        if (blockTypes[idx] == TYPE_CIRCUIT) return; // схема удаляется целиком
+        bumpBlocks();
         blocks[idx] = "0";
         signals[idx] = false;
         blockTypes[idx] = TYPE_EMPTY;
@@ -209,6 +249,7 @@ public class World {
         int idx = getIdx(layer, x, y);
 
         int type = blockTypes[idx];
+        if (type == TYPE_CIRCUIT) return "0"; // схема копируется/сериализуется отдельно
         if (type == TYPE_TEXT) {
             String texts = blockTexts[idx];
             if (texts == null) texts = DEFAULT_TEXT_TRUE + "|" + DEFAULT_TEXT_FALSE;
@@ -220,7 +261,11 @@ public class World {
 
     public void setSignal(int layer, int x, int y, boolean value) {
         if (isValid(layer, x, y)) {
-            signals[getIdx(layer, x, y)] = value;
+            int idx = getIdx(layer, x, y);
+            if (signals[idx] != value) {
+                signals[idx] = value;
+                bumpRenderRevision();
+            }
         }
     }
 
@@ -230,19 +275,26 @@ public class World {
     }
 
     public void setCurrentLayer(int layer) {
-        if (layer >= 0 && layer < layers) {
+        if (layer >= 0 && layer < layers && this.currentLayer != layer) {
             this.currentLayer = layer;
+            bumpRenderRevision();
         }
     }
 
     public int getCurrentLayer() { return currentLayer; }
 
     public void nextLayer() {
-        if (currentLayer < layers - 1) currentLayer++;
+        if (currentLayer < layers - 1) {
+            currentLayer++;
+            bumpRenderRevision();
+        }
     }
 
     public void previousLayer() {
-        if (currentLayer > 0) currentLayer--;
+        if (currentLayer > 0) {
+            currentLayer--;
+            bumpRenderRevision();
+        }
     }
 
     private boolean isValid(int layer, int x, int y) {
@@ -281,6 +333,7 @@ public class World {
 
         blockTexts[idx] = trueText + "|" + falseText;
         rebuildBlockString(idx);
+        bumpBlocks();
     }
 
     public void setBlockTextsRaw(int layer, int x, int y, String raw) {
@@ -290,6 +343,7 @@ public class World {
         if (raw != null) raw = raw.replace('_', ' ');
         blockTexts[idx] = raw;
         rebuildBlockString(idx);
+        bumpBlocks();
     }
 
     private void rebuildBlockString(int idx) {
@@ -302,4 +356,131 @@ public class World {
 
     public int getSize() { return size; }
     public int getLayers() { return layers; }
+
+    // ============================================================
+    // ИНТЕГРАЛЬНЫЕ СХЕМЫ
+    // ============================================================
+
+    public CircuitInstance getCircuitAt(int layer, int x, int y) {
+        if (!isValid(layer, x, y)) return null;
+        int id = circuitOwner[getIdx(layer, x, y)];
+        if (id == -1) return null;
+        synchronized (circuitLock) {
+            return circuits.get(id);
+        }
+    }
+
+    public CircuitInstance getCircuitById(int id) {
+        synchronized (circuitLock) {
+            return circuits.get(id);
+        }
+    }
+
+    public List<CircuitInstance> getCircuitsSnapshot() {
+        synchronized (circuitLock) {
+            return new ArrayList<>(circuits.values());
+        }
+    }
+
+    public int getCircuitCount() {
+        synchronized (circuitLock) {
+            return circuits.size();
+        }
+    }
+
+    /** Можно ли разместить схему: все клетки в границах мира и пусты. */
+    public boolean canPlaceCircuit(CircuitDefinition def, int rotation, int layer, int x, int y) {
+        return canPlaceCircuit(def, rotation, false, layer, x, y);
+    }
+
+    public boolean canPlaceCircuit(CircuitDefinition def, int rotation, boolean mirrored, int layer, int x, int y) {
+        if (def == null) return false;
+        int r = ((rotation % 4) + 4) % 4;
+        int fw = (r & 1) == 0 ? def.getBlockWidth() : def.getBlockHeight();
+        int fh = (r & 1) == 0 ? def.getBlockHeight() : def.getBlockWidth();
+        if (layer < 0 || layer >= layers) return false;
+        if (x < 0 || y < 0 || x + fw > size || y + fh > size) return false;
+        for (int oy = 0; oy < fh; oy++) {
+            for (int ox = 0; ox < fw; ox++) {
+                int idx = getIdx(layer, x + ox, y + oy);
+                if (blockTypes[idx] != TYPE_EMPTY || circuitOwner[idx] != -1) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Регистрирует экземпляр схемы (присваивает id, если id <= 0) и занимает его клетки.
+     * Клетки должны быть свободны — вызывающий код проверяет canPlaceCircuit.
+     */
+    public CircuitInstance registerCircuit(CircuitInstance inst) {
+        if (inst == null || inst.def == null) return null;
+        inst.def.invalidateGeometry();
+        inst.rotation = ((inst.rotation % 4) + 4) % 4;
+        inst.initGeometry();
+        int fw = inst.getWidth();
+        int fh = inst.getHeight();
+        if (inst.x < 0 || inst.y < 0 || inst.layer < 0 || inst.layer >= layers
+                || inst.x + fw > size || inst.y + fh > size) return null;
+
+        synchronized (circuitLock) {
+            if (inst.id <= 0) inst.id = nextCircuitId++;
+            else if (inst.id >= nextCircuitId) nextCircuitId = inst.id + 1;
+            circuits.put(inst.id, inst);
+        }
+        for (int oy = 0; oy < fh; oy++) {
+            for (int ox = 0; ox < fw; ox++) {
+                int idx = getIdx(inst.layer, inst.x + ox, inst.y + oy);
+                circuitOwner[idx] = inst.id;
+                blockTypes[idx] = TYPE_CIRCUIT;
+                blockDirs[idx] = 0;
+                blockStates[idx] = false;
+                signals[idx] = false;
+                blockTexts[idx] = null;
+                blocks[idx] = "0";
+            }
+        }
+        bumpBlocks();
+        bumpCircuits();
+        return inst;
+    }
+
+    /** Снимает экземпляр схемы с мира и освобождает его клетки. */
+    public CircuitInstance unregisterCircuit(int id) {
+        CircuitInstance inst;
+        synchronized (circuitLock) {
+            inst = circuits.remove(id);
+        }
+        if (inst == null) return null;
+        inst.initGeometry();
+        int fw = inst.getWidth();
+        int fh = inst.getHeight();
+        for (int oy = 0; oy < fh; oy++) {
+            for (int ox = 0; ox < fw; ox++) {
+                int wx = inst.x + ox;
+                int wy = inst.y + oy;
+                if (!isValid(inst.layer, wx, wy)) continue;
+                int idx = getIdx(inst.layer, wx, wy);
+                if (circuitOwner[idx] == id) {
+                    circuitOwner[idx] = -1;
+                    blockTypes[idx] = TYPE_EMPTY;
+                    blockDirs[idx] = 0;
+                    blockStates[idx] = false;
+                    signals[idx] = false;
+                    blockTexts[idx] = null;
+                    blocks[idx] = "0";
+                }
+            }
+        }
+        bumpBlocks();
+        bumpCircuits();
+        return inst;
+    }
+
+    /** Является ли клетка портом схемы (по мировым координатам). */
+    public boolean isCircuitPortCell(int layer, int x, int y) {
+        CircuitInstance inst = getCircuitAt(layer, x, y);
+        if (inst == null) return false;
+        return inst.getPortIndexAtOffset(x - inst.x, y - inst.y) >= 0;
+    }
 }

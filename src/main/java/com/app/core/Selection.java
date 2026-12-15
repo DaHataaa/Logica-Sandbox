@@ -8,6 +8,37 @@ public class Selection {
     private static List<List<String>> clipboardBlocks = new ArrayList<>();
     private static boolean clipboardHasData = false;
 
+    /** Экземпляр схемы в буфере обмена: позиция относительно левого верхнего угла буфера. */
+    public static final class ClipCircuit {
+        public final com.app.circuit.CircuitDefinition def;
+        public final int relX;
+        public final int relY;
+        public final int rotation;
+        public final boolean mirrored;
+
+        public ClipCircuit(com.app.circuit.CircuitDefinition def, int relX, int relY, int rotation) {
+            this(def, relX, relY, rotation, false);
+        }
+
+        public ClipCircuit(com.app.circuit.CircuitDefinition def, int relX, int relY, int rotation, boolean mirrored) {
+            this.def = def;
+            this.relX = relX;
+            this.relY = relY;
+            this.rotation = rotation;
+            this.mirrored = mirrored;
+        }
+    }
+
+    private static List<ClipCircuit> clipboardCircuits = new ArrayList<>();
+
+    public static void setClipboardCircuits(List<ClipCircuit> list) {
+        clipboardCircuits = (list == null) ? new ArrayList<>() : new ArrayList<>(list);
+    }
+
+    public static List<ClipCircuit> getClipboardCircuits() {
+        return clipboardCircuits;
+    }
+
     // ===== Экземплярные поля (текущее выделение на этой карте) =====
     private int startX, startY;
     private int endX, endY;
@@ -81,6 +112,7 @@ public class Selection {
     public static void resetClipboard() {
         clipboardBlocks = new ArrayList<>();
         clipboardHasData = false;
+        clipboardCircuits = new ArrayList<>();
     }
 
     // ============================================================

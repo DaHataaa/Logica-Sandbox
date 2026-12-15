@@ -3,6 +3,7 @@ package com.app.core;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.util.Duration;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -88,6 +89,7 @@ public class ScriptInterpreter {
     private String currentFile = null;
 
     private Runnable tickListener;
+    private PauseTransition pauseTransition;
     private volatile int ticksRemaining;
     private int ifCounter = 0;
 
@@ -119,15 +121,35 @@ public class ScriptInterpreter {
 
     public void stop() {
         running = false;
+        stopPauseTransition();
         detachTickListener();
     }
 
     private void finish() {
         running = false;
+        stopPauseTransition();
         detachTickListener();
         if (onComplete != null) {
             Platform.runLater(onComplete);
         }
+    }
+
+    private void stopPauseTransition() {
+        if (pauseTransition != null) {
+            pauseTransition.stop();
+            pauseTransition = null;
+        }
+    }
+
+    private void pauseThenContinue(double ms) {
+        stopPauseTransition();
+        PauseTransition pt = new PauseTransition(Duration.millis(Math.max(0.0, ms)));
+        pauseTransition = pt;
+        pt.setOnFinished(e -> {
+            if (pauseTransition == pt) pauseTransition = null;
+            if (running) Platform.runLater(this::executeNext);
+        });
+        pt.play();
     }
 
     private void executeNext() {
@@ -195,17 +217,13 @@ public class ScriptInterpreter {
                 case "SLEEP_MS": {
                     long ms = parseLong(cmd, 0);
                     if (ms <= 0) break;
-                    PauseTransition pt = new PauseTransition(Duration.millis(ms));
-                    pt.setOnFinished(e -> Platform.runLater(this::executeNext));
-                    pt.play();
+                    pauseThenContinue(ms);
                     return;
                 }
                 case "SLEEP_US": {
                     long us = parseLong(cmd, 0);
                     if (us <= 0) break;
-                    PauseTransition pt = new PauseTransition(Duration.millis(us / 1000.0));
-                    pt.setOnFinished(e -> Platform.runLater(this::executeNext));
-                    pt.play();
+                    pauseThenContinue(us / 1000.0);
                     return;
                 }
                 case "SLEEP_TICKS": {
@@ -404,7 +422,7 @@ public class ScriptInterpreter {
         currentFile = path;
         if (fileData.containsKey(path)) return;
         try {
-            fileData.put(path, Files.readAllLines(Path.of(path)));
+            fileData.put(path, Files.readAllLines(Path.of(path), StandardCharsets.UTF_8));
         } catch (Exception e) {
             System.err.println("[SCRIPT] Failed to load file: " + path);
             fileData.put(path, new ArrayList<>());

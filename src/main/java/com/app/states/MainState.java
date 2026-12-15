@@ -2,6 +2,10 @@ package com.app.states;
 
 import com.app.Config;
 import com.app.audio.AudioManager;
+import com.app.circuit.CircuitDefinition;
+import com.app.circuit.CircuitFactory;
+import com.app.circuit.CircuitInstance;
+import com.app.circuit.CircuitRenderer;
 import com.app.core.*;
 import com.app.graphics.Camera;
 import com.app.graphics.CameraFollower;
@@ -51,6 +55,7 @@ public class MainState implements State {
 
     private String powerColor;
     private String gridColor;
+    private String bridgeColor;
     private boolean deleteMode = false;
     private AnimationTimer deleteTimer;
     private long lastDeleteTickNanos = 0;
@@ -70,6 +75,8 @@ public class MainState implements State {
     private boolean fHandledOnPress = false;
     private boolean needsRender = true;
     private long lastFrameNanos = 0;
+    private boolean cameraStateInit = false;
+    private double lastCamX = 0, lastCamY = 0, lastCamZoom = 0;
     private boolean filterInstalled = false;
 
     // === DEBUG ===
@@ -90,6 +97,13 @@ public class MainState implements State {
     private double rmbStartX, rmbStartY;
 
     private ScriptInterpreter currentInterpreter;
+
+    // === Размещение интегральной схемы из библиотеки ===
+    private CircuitDefinition pendingCircuitDef = null;
+    private int pendingCircuitRotation = 0;
+    private boolean pendingCircuitMirrored = false;
+    private int lastCircuitPlacedX = -1;
+    private int lastCircuitPlacedY = -1;
 
     // === Countdown перед запуском скрипта ===
     private boolean scriptCountdownActive = false;
@@ -125,10 +139,13 @@ public class MainState implements State {
         this.simulationEngine = new SimulationEngine(world);
         this.selection = new Selection();
         this.undoManager = new UndoManager(world);
+        renderer.setCircuitSignalsProvider(simulationEngine::getCircuitSignals);
+        renderer.setCircuitSignalVersionProvider(simulationEngine::getCircuitSignalVersion);
 
         ColorConfig colors = SpriteManager.getInstance().getColors();
         this.powerColor = colors.getPower();
         this.gridColor = colors.getGrid();
+        this.bridgeColor = colors.getBridge();
 
         simulationEngine.setOnTickComplete(null);
 
@@ -221,7 +238,6 @@ public class MainState implements State {
                 }
 
                 camera.zoomAt(zoomIn ? 1.1 : 0.9, zx, zy);
-                SpriteManager.getInstance().trimRotatedCache();
                 requestRender();
                 event.consume();
                 return;
@@ -239,6 +255,12 @@ public class MainState implements State {
                 Config.getInstance().setDebugOverlay(debugOverlay);
                 Config.getInstance().save();
                 requestRender();
+                event.consume();
+                return;
+            }
+
+            if (code == KeyCode.F4) {
+                openCircuitLibrary(false);
                 event.consume();
                 return;
             }
@@ -418,7 +440,7 @@ public class MainState implements State {
                         blockStr += "_f" + dir.getCode();
                     }
                     if (changeCellWithUndo(layer, keyboardCursorX, keyboardCursorY, blockStr, "script-set")) {
-                        simulationEngine.markWorldChanged();
+                        simulationEngine.markCellChanged(layer, keyboardCursorX, keyboardCursorY);
                         requestRender();
                     }
                 }
@@ -476,7 +498,7 @@ public class MainState implements State {
                     selection.startSelection(savedX, savedY, layer);
                     selection.updateSelection(savedX + w + 1, savedY + h - 1);
                     selection.finishSelection(world);
-                    selection.copyToClipboard();
+                    copySelectionToClipboard();
 
                     previewMode = true;
                     keyboardCursorX = savedX;
@@ -595,6 +617,7 @@ public class MainState implements State {
     }
 
     private void deleteSelectionWithUndo() {
+        applyExpandedSelectionBounds();
         int layer = world.getCurrentLayer();
         int minX = Math.min(selection.getStartX(), selection.getEndX());
         int maxX = Math.max(selection.getStartX(), selection.getEndX());
@@ -613,16 +636,28 @@ public class MainState implements State {
                 undoManager.recordChange(layer, x, y, oldBlock, "0", oldSignal, false);
             }
         }
+        // Схемы, попавшие в область, удаляются целиком
+        for (Selection.ClipCircuit cc : collectClipCircuits(minX, minY, maxX, maxY, layer)) {
+            int ax = minX + cc.relX;
+            int ay = minY + cc.relY;
+            CircuitInstance inst = world.getCircuitAt(layer, ax, ay);
+            if (inst != null) {
+                CircuitInstance removed = world.unregisterCircuit(inst.id);
+                undoManager.recordCircuitRemove(removed);
+            }
+        }
         undoManager.commitStep();
     }
 
     private void cutSelectionWithUndo() {
+        applyExpandedSelectionBounds();
         selection.copyToClipboard();
         int layer = world.getCurrentLayer();
         int minX = Math.min(selection.getStartX(), selection.getEndX());
         int maxX = Math.max(selection.getStartX(), selection.getEndX());
         int minY = Math.min(selection.getStartY(), selection.getEndY());
         int maxY = Math.max(selection.getStartY(), selection.getEndY());
+        Selection.setClipboardCircuits(collectClipCircuits(minX, minY, maxX, maxY, layer));
 
         undoManager.beginStep("cut");
         for (int y = minY; y <= maxY; y++) {
@@ -634,6 +669,15 @@ public class MainState implements State {
                 world.removeBlock(layer, x, y);
                 world.setSignal(layer, x, y, false);
                 undoManager.recordChange(layer, x, y, oldBlock, "0", oldSignal, false);
+            }
+        }
+        for (Selection.ClipCircuit cc : collectClipCircuits(minX, minY, maxX, maxY, layer)) {
+            int ax = minX + cc.relX;
+            int ay = minY + cc.relY;
+            CircuitInstance inst = world.getCircuitAt(layer, ax, ay);
+            if (inst != null) {
+                CircuitInstance removed = world.unregisterCircuit(inst.id);
+                undoManager.recordCircuitRemove(removed);
             }
         }
         undoManager.commitStep();
@@ -697,10 +741,23 @@ public class MainState implements State {
         if (!isValidCell(cx, cy)) return;
 
         int layer = world.getCurrentLayer();
+        if (pendingCircuitDef != null) {
+            placePendingCircuitAt(layer, cx, cy);
+            return;
+        }
+        if (previewMode && Selection.hasClipboard()) {
+            pasteWithUndo(cx, cy);
+            simulationEngine.markWorldChanged();
+            if (canPlaySound()) AudioManager.getInstance().playInsert();
+            requestRender();
+            return;
+        }
         int idx = world.getIdx(layer, cx, cy);
 
         if (world.blockTypes[idx] == World.TYPE_TEXT) {
             openTextEditor(cx, cy);
+        } else if (world.blockTypes[idx] == World.TYPE_CIRCUIT) {
+            // схема не редактируется по клеткам
         } else {
             placeBlockAtCell(cx, cy);
         }
@@ -757,7 +814,8 @@ public class MainState implements State {
         if (!isValidCell(cellX, cellY)) return;
 
         int layer = world.getCurrentLayer();
-        if (world.blockTypes[world.getIdx(layer, cellX, cellY)] == World.TYPE_TEXT) return;
+        int typeAtCell = world.blockTypes[world.getIdx(layer, cellX, cellY)];
+        if (typeAtCell == World.TYPE_TEXT || typeAtCell == World.TYPE_CIRCUIT) return;
 
         BlockType type = palette.getSelectedBlock();
         Direction dir = palette.getCurrentDirection();
@@ -767,7 +825,7 @@ public class MainState implements State {
         }
 
         if (changeCellWithUndo(layer, cellX, cellY, blockStr, "place")) {
-            simulationEngine.markWorldChanged();
+            simulationEngine.markCellChanged(layer, cellX, cellY);
             AudioManager.getInstance().playPlacement();
             requestRender();
         }
@@ -775,11 +833,289 @@ public class MainState implements State {
 
     private void removeBlockAtCell(int cellX, int cellY) {
         if (!isValidCell(cellX, cellY)) return;
-        if (changeCellWithUndo(world.getCurrentLayer(), cellX, cellY, "0", "remove")) {
-            simulationEngine.markWorldChanged();
+        int layer = world.getCurrentLayer();
+        if (world.blockTypes[world.getIdx(layer, cellX, cellY)] == World.TYPE_CIRCUIT) {
+            removeCircuitAtCell(layer, cellX, cellY);
+            return;
+        }
+        if (changeCellWithUndo(layer, cellX, cellY, "0", "remove")) {
+            simulationEngine.markCellChanged(layer, cellX, cellY);
             AudioManager.getInstance().playRemove();
             requestRender();
         }
+    }
+
+    // ============================================================
+    // ИНТЕГРАЛЬНЫЕ СХЕМЫ В РЕДАКТОРЕ
+    // ============================================================
+
+    private void rotatePendingCircuit(boolean cw) {
+        pendingCircuitRotation = (pendingCircuitRotation + (cw ? 1 : 3)) & 3;
+        requestRender();
+    }
+
+    private void flipPendingCircuit(boolean horizontal) {
+        if (horizontal) pendingCircuitRotation = (-pendingCircuitRotation) & 3;
+        else pendingCircuitRotation = (2 - pendingCircuitRotation) & 3;
+        pendingCircuitMirrored = !pendingCircuitMirrored;
+        requestRender();
+    }
+
+    private void cancelCircuitPlacement() {
+        pendingCircuitDef = null;
+        pendingCircuitRotation = 0;
+        pendingCircuitMirrored = false;
+        lastCircuitPlacedX = -1;
+        lastCircuitPlacedY = -1;
+        requestRender();
+    }
+
+    private void removeCircuitAtCell(int layer, int cellX, int cellY) {
+        CircuitInstance inst = world.getCircuitAt(layer, cellX, cellY);
+        if (inst == null) return;
+        undoManager.beginStep("remove-circuit");
+        CircuitInstance removed = world.unregisterCircuit(inst.id);
+        if (removed != null) undoManager.recordCircuitRemove(removed);
+        undoManager.commitStep();
+        simulationEngine.markWorldChanged();
+        if (canPlaySound()) AudioManager.getInstance().playRemove();
+        requestRender();
+    }
+
+    private void placeCircuitAtScene(double sceneX, double sceneY) {
+        if (pendingCircuitDef == null || isMouseOverPalette(sceneX, sceneY)) return;
+
+        Point2D canvasCoords = getCanvasCoordinates(sceneX, sceneY);
+        double canvasX = canvasCoords.getX();
+        double canvasY = canvasCoords.getY();
+        if (canvasX < 0 || canvasX > renderer.getCanvas().getWidth()
+                || canvasY < 0 || canvasY > renderer.getCanvas().getHeight()) {
+            lastCircuitPlacedX = -1;
+            lastCircuitPlacedY = -1;
+            return;
+        }
+
+        double worldX = camera.screenToWorldX(canvasX);
+        double worldY = camera.screenToWorldY(canvasY);
+        int baseCellSize = SpriteManager.getInstance().getBaseSize();
+        int cellX = (int) Math.floor(worldX / baseCellSize);
+        int cellY = (int) Math.floor(worldY / baseCellSize);
+
+        if (!isValidCell(cellX, cellY)) {
+            lastCircuitPlacedX = -1;
+            lastCircuitPlacedY = -1;
+            return;
+        }
+        if (cellX == lastCircuitPlacedX && cellY == lastCircuitPlacedY) return;
+        lastCircuitPlacedX = cellX;
+        lastCircuitPlacedY = cellY;
+
+        placePendingCircuitAt(world.getCurrentLayer(), cellX, cellY);
+    }
+
+    private boolean placePendingCircuitAt(int layer, int cellX, int cellY) {
+        if (pendingCircuitDef == null) return false;
+        int rotation = pendingCircuitRotation;
+        boolean mirrored = pendingCircuitMirrored;
+        if (!world.canPlaceCircuit(pendingCircuitDef, rotation, mirrored, layer, cellX, cellY)) return false;
+
+        undoManager.beginStep("place-circuit");
+        CircuitInstance inst = world.registerCircuit(
+                new CircuitInstance(0, pendingCircuitDef, cellX, cellY, layer, rotation, mirrored));
+        if (inst == null) {
+            undoManager.cancelStep();
+            return false;
+        }
+        undoManager.recordCircuitAdd(inst);
+        undoManager.commitStep();
+        simulationEngine.markWorldChanged();
+        if (canPlaySound()) AudioManager.getInstance().playPlacement();
+        requestRender();
+        return true;
+    }
+
+    /** Постановка содержимого буфера обмена (режим «в руках») по ЛКМ, как штамп. */
+    private void placeClipboardAtScene(double sceneX, double sceneY) {
+        if (!previewMode || !Selection.hasClipboard()) return;
+        if (isMouseOverPalette(sceneX, sceneY)) return;
+
+        Point2D canvasCoords = getCanvasCoordinates(sceneX, sceneY);
+        double canvasX = canvasCoords.getX();
+        double canvasY = canvasCoords.getY();
+        if (canvasX < 0 || canvasX > renderer.getCanvas().getWidth()
+                || canvasY < 0 || canvasY > renderer.getCanvas().getHeight()) {
+            lastPlacedCellX = -1;
+            lastPlacedCellY = -1;
+            return;
+        }
+
+        double worldX = camera.screenToWorldX(canvasX);
+        double worldY = camera.screenToWorldY(canvasY);
+        int baseCellSize = SpriteManager.getInstance().getBaseSize();
+        int cellX = (int) Math.floor(worldX / baseCellSize);
+        int cellY = (int) Math.floor(worldY / baseCellSize);
+        if (!isValidCell(cellX, cellY)) {
+            lastPlacedCellX = -1;
+            lastPlacedCellY = -1;
+            return;
+        }
+        if (cellX == lastPlacedCellX && cellY == lastPlacedCellY) return;
+        lastPlacedCellX = cellX;
+        lastPlacedCellY = cellY;
+
+        pasteWithUndo(cellX, cellY);
+        simulationEngine.markWorldChanged();
+        if (canPlaySound()) AudioManager.getInstance().playInsert();
+        requestRender();
+    }
+
+    private List<Selection.ClipCircuit> collectClipCircuits(int minX, int minY, int maxX, int maxY, int layer) {
+        List<Selection.ClipCircuit> list = new java.util.ArrayList<>();
+        for (CircuitInstance inst : world.getCircuitsSnapshot()) {
+            if (inst.layer != layer) continue;
+            int ix1 = inst.x;
+            int iy1 = inst.y;
+            int ix2 = inst.x + inst.getWidth() - 1;
+            int iy2 = inst.y + inst.getHeight() - 1;
+            if (ix1 >= minX && iy1 >= minY && ix2 <= maxX && iy2 <= maxY) {
+                list.add(new Selection.ClipCircuit(inst.def, ix1 - minX, iy1 - minY, inst.rotation, inst.mirrored));
+            }
+        }
+        return list;
+    }
+
+    /** Расширяет прямоугольник так, чтобы пересечённые схемы попали в него целиком. */
+    private int[] expandBoundsToCircuits(int minX, int minY, int maxX, int maxY, int layer) {
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (CircuitInstance inst : world.getCircuitsSnapshot()) {
+                if (inst.layer != layer) continue;
+                int ix1 = inst.x;
+                int iy1 = inst.y;
+                int ix2 = inst.x + inst.getWidth() - 1;
+                int iy2 = inst.y + inst.getHeight() - 1;
+                boolean intersects = !(ix2 < minX || ix1 > maxX || iy2 < minY || iy1 > maxY);
+                if (!intersects) continue;
+                if (ix1 < minX) { minX = ix1; changed = true; }
+                if (iy1 < minY) { minY = iy1; changed = true; }
+                if (ix2 > maxX) { maxX = ix2; changed = true; }
+                if (iy2 > maxY) { maxY = iy2; changed = true; }
+            }
+        }
+        return new int[]{minX, minY, maxX, maxY};
+    }
+
+    /** Расширяет текущее выделение до целых схем и перестраивает его содержимое. */
+    private void applyExpandedSelectionBounds() {
+        if (!selection.hasSelection()) return;
+        int layer = world.getCurrentLayer();
+        int minX = Math.min(selection.getStartX(), selection.getEndX());
+        int maxX = Math.max(selection.getStartX(), selection.getEndX());
+        int minY = Math.min(selection.getStartY(), selection.getEndY());
+        int maxY = Math.max(selection.getStartY(), selection.getEndY());
+        int[] b = expandBoundsToCircuits(minX, minY, maxX, maxY, layer);
+        if (b[0] != minX || b[1] != minY || b[2] != maxX || b[3] != maxY) {
+            selection.startSelection(b[0], b[1], layer);
+            selection.updateSelection(b[2], b[3]);
+            selection.finishSelection(world);
+        }
+    }
+
+    private void copySelectionToClipboard() {
+        if (!selection.hasSelection()) return;
+        applyExpandedSelectionBounds();
+        selection.copyToClipboard();
+        int layer = world.getCurrentLayer();
+        int minX = Math.min(selection.getStartX(), selection.getEndX());
+        int maxX = Math.max(selection.getStartX(), selection.getEndX());
+        int minY = Math.min(selection.getStartY(), selection.getEndY());
+        int maxY = Math.max(selection.getStartY(), selection.getEndY());
+        Selection.setClipboardCircuits(collectClipCircuits(minX, minY, maxX, maxY, layer));
+    }
+
+    private void openCircuitLibrary(boolean createMode) {
+        Stage owner = null;
+        if (root.getScene() != null && root.getScene().getWindow() instanceof Stage) {
+            owner = (Stage) root.getScene().getWindow();
+        }
+
+        CircuitDefinition draft = null;
+        String message = null;
+        boolean messageError = false;
+
+        if (selection.hasSelection() && !previewMode && !selecting) {
+            int minX = Math.min(selection.getStartX(), selection.getEndX());
+            int maxX = Math.max(selection.getStartX(), selection.getEndX());
+            int minY = Math.min(selection.getStartY(), selection.getEndY());
+            int maxY = Math.max(selection.getStartY(), selection.getEndY());
+            CircuitFactory.BuildResult res = CircuitFactory.fromWorld(
+                    world, world.getCurrentLayer(), minX, minY, maxX, maxY);
+            if (res.isOk()) {
+                draft = res.definition;
+            } else {
+                message = res.error;
+                messageError = true;
+            }
+        } else if (createMode) {
+            message = "Select an area in the editor first (hold E and drag), then press Ctrl+I.";
+            messageError = true;
+        }
+
+        boolean startCreate = createMode && draft != null;
+        CircuitLibraryDialog.Result res = CircuitLibraryDialog.show(owner, draft, startCreate, message, messageError);
+        if (res != null && res.placed != null) {
+            pendingCircuitDef = res.placed;
+            pendingCircuitRotation = 0;
+            pendingCircuitMirrored = false;
+            lastCircuitPlacedX = -1;
+            lastCircuitPlacedY = -1;
+            previewMode = false;
+            selection.clear();
+            Selection.resetClipboard();
+            requestRender();
+        }
+        javafx.application.Platform.runLater(() -> renderer.getCanvas().requestFocus());
+    }
+
+    private void drawCircuitPlacementGhost(GraphicsContext gc) {
+        if (pendingCircuitDef == null) return;
+        int cellX, cellY;
+        if (keyboardCursorActive) {
+            cellX = keyboardCursorX;
+            cellY = keyboardCursorY;
+        } else {
+            if (isMouseOverPalette(lastSceneMouseX, lastSceneMouseY)) return;
+            int[] cell = getCellUnderSceneCoords(lastSceneMouseX, lastSceneMouseY);
+            cellX = cell[0];
+            cellY = cell[1];
+        }
+        if (!isValidCell(cellX, cellY)) return;
+
+        int layer = world.getCurrentLayer();
+        int rotation = pendingCircuitRotation;
+        boolean mirrored = pendingCircuitMirrored;
+        boolean valid = world.canPlaceCircuit(pendingCircuitDef, rotation, mirrored, layer, cellX, cellY);
+
+        int baseCell = camera.getBaseCellSize();
+        double sx1 = camera.worldToScreenX(cellX * baseCell);
+        double sy1 = camera.worldToScreenY(cellY * baseCell);
+        double sx2 = camera.worldToScreenX((cellX + 1) * baseCell);
+        double cellPx = sx2 - sx1;
+        int fw = CircuitInstance.footprintWidth(pendingCircuitDef, rotation);
+        int fh = CircuitInstance.footprintHeight(pendingCircuitDef, rotation);
+
+        gc.save();
+        try {
+            gc.setGlobalAlpha(valid ? 0.92 : 0.5);
+            CircuitRenderer.render(gc, pendingCircuitDef, rotation, mirrored, sx1, sy1, cellPx,
+                    null, null, 0, false);
+        } finally {
+            gc.restore();
+        }
+        gc.setStroke(Color.web(valid ? gridColor : powerColor));
+        gc.setLineWidth(3);
+        gc.strokeRect(sx1 + 1.5, sy1 + 1.5, fw * cellPx - 3, fh * cellPx - 3);
     }
 
     private void initDeleteTimer() {
@@ -871,7 +1207,7 @@ public class MainState implements State {
 
             int layer = world.getCurrentLayer();
             int idx = world.getIdx(layer, cellX, cellY);
-            if (world.blockTypes[idx] == World.TYPE_TEXT) return;
+            if (world.blockTypes[idx] == World.TYPE_TEXT || world.blockTypes[idx] == World.TYPE_CIRCUIT) return;
 
             BlockType type = palette.getSelectedBlock();
             Direction dir = palette.getCurrentDirection();
@@ -879,7 +1215,7 @@ public class MainState implements State {
             if (type.hasDirection()) blockStr += "_f" + dir.getCode();
 
             if (changeCellWithUndo(layer, cellX, cellY, blockStr, "place")) {
-                simulationEngine.markWorldChanged();
+                simulationEngine.markCellChanged(layer, cellX, cellY);
                 if (canPlaySound()) {
                     AudioManager.getInstance().playPlacement();
                 }
@@ -910,8 +1246,13 @@ public class MainState implements State {
         int cellY = (int) Math.floor(worldY / baseCellSize);
 
         if (cellX >= 0 && cellX < world.getSize() && cellY >= 0 && cellY < world.getSize()) {
-            if (changeCellWithUndo(world.getCurrentLayer(), cellX, cellY, "0", "remove")) {
-                simulationEngine.markWorldChanged();
+            int layer = world.getCurrentLayer();
+            if (world.blockTypes[world.getIdx(layer, cellX, cellY)] == World.TYPE_CIRCUIT) {
+                removeCircuitAtCell(layer, cellX, cellY);
+                return;
+            }
+            if (changeCellWithUndo(layer, cellX, cellY, "0", "remove")) {
+                simulationEngine.markCellChanged(layer, cellX, cellY);
                 if (canPlaySound()) {
                     AudioManager.getInstance().playRemove();
                 }
@@ -1154,6 +1495,21 @@ public class MainState implements State {
             }
         }
 
+        // Призраки схем из буфера обмена
+        for (Selection.ClipCircuit cc : Selection.getClipboardCircuits()) {
+            int bx = mouseCellX + cc.relX;
+            int by = mouseCellY + cc.relY;
+            double gx = camera.worldToScreenX(bx * baseCell);
+            double gy = camera.worldToScreenY(by * baseCell);
+            gc.save();
+            try {
+                gc.setGlobalAlpha(0.9);
+                CircuitRenderer.render(gc, cc.def, cc.rotation, cc.mirrored, gx, gy, cellScreenSize, null, null, 0, false);
+            } finally {
+                gc.restore();
+            }
+        }
+
         double screenX1 = camera.worldToScreenX(mouseCellX * baseCell);
         double screenY1 = camera.worldToScreenY(mouseCellY * baseCell);
         double screenX2 = camera.worldToScreenX((mouseCellX + width) * baseCell);
@@ -1223,7 +1579,7 @@ public class MainState implements State {
     public void exit() {
         System.out.println("Exiting MainState");
         cancelScriptCountdown(true);
-        simulationEngine.stop();
+        simulationEngine.forceStop();
 
         if (deleteTimer != null) deleteTimer.stop();
         if (camera != null) camera.stop();
@@ -1237,6 +1593,11 @@ public class MainState implements State {
         rHeld = false;
         lastPlacedCellX = -1;
         lastPlacedCellY = -1;
+        pendingCircuitDef = null;
+        pendingCircuitRotation = 0;
+        pendingCircuitMirrored = false;
+        lastCircuitPlacedX = -1;
+        lastCircuitPlacedY = -1;
 
         // Сбрасываем флаг, чтобы новый MainState мог установить фильтр
         filterInstalled = false;
@@ -1251,6 +1612,16 @@ public class MainState implements State {
             if (deltaSeconds > 0.1) deltaSeconds = 0.1;
         }
         lastFrameNanos = now;
+
+        // Инерция зума/панорама меняют камеру вне обработчиков ввода — просим кадр сразу
+        double camX = camera.getX(), camY = camera.getY(), camZoom = camera.getZoom();
+        if (!cameraStateInit || camX != lastCamX || camY != lastCamY || camZoom != lastCamZoom) {
+            cameraStateInit = true;
+            lastCamX = camX;
+            lastCamY = camY;
+            lastCamZoom = camZoom;
+            needsRender = true;
+        }
 
         if (keyboardCursorActive) {
             double cursorScreenX = camera.worldToScreenX(
@@ -1279,6 +1650,10 @@ public class MainState implements State {
 
         GraphicsContext gc = renderer.getCanvas().getGraphicsContext2D();
 
+        if (pendingCircuitDef != null) {
+            drawCircuitPlacementGhost(gc);
+        }
+
         if (previewMode && Selection.hasClipboard()) {
             int previewCellX, previewCellY;
             if (keyboardCursorActive) {
@@ -1294,9 +1669,9 @@ public class MainState implements State {
         }
 
         if (selecting || selection.hasSelection()) {
-            String borderColor = selecting ? gridColor : powerColor;
-            gc.setStroke(Color.web(borderColor));
-            gc.setLineWidth(3);
+            // Оформление как в мастере схем: полупрозрачная заливка bridge + рамка 2 px
+            Color selFill = Color.web(bridgeColor, 0.12);
+            Color selStroke = Color.web(bridgeColor);
 
             if (selecting) {
                 int endX, endY;
@@ -1334,7 +1709,15 @@ public class MainState implements State {
                 double screenX2 = camera.worldToScreenX((maxX + 1) * camera.getBaseCellSize());
                 double screenY2 = camera.worldToScreenY((maxY + 1) * camera.getBaseCellSize());
 
-                gc.strokeRect(screenX1, screenY1, screenX2 - screenX1, screenY2 - screenY1);
+                double rw = screenX2 - screenX1;
+                double rh = screenY2 - screenY1;
+                if (rw > 2 && rh > 2) {
+                    gc.setFill(selFill);
+                    gc.fillRect(screenX1, screenY1, rw, rh);
+                    gc.setStroke(selStroke);
+                    gc.setLineWidth(2);
+                    gc.strokeRect(screenX1 + 1, screenY1 + 1, rw - 2, rh - 2);
+                }
 
             } else if (selection.hasSelection() && !previewMode) {
                 int minX = Math.min(selection.getStartX(), selection.getEndX());
@@ -1347,7 +1730,15 @@ public class MainState implements State {
                 double screenX2 = camera.worldToScreenX((maxX + 1) * camera.getBaseCellSize());
                 double screenY2 = camera.worldToScreenY((maxY + 1) * camera.getBaseCellSize());
 
-                gc.strokeRect(screenX1, screenY1, screenX2 - screenX1, screenY2 - screenY1);
+                double rw = screenX2 - screenX1;
+                double rh = screenY2 - screenY1;
+                if (rw > 2 && rh > 2) {
+                    gc.setFill(selFill);
+                    gc.fillRect(screenX1, screenY1, rw, rh);
+                    gc.setStroke(selStroke);
+                    gc.setLineWidth(2);
+                    gc.strokeRect(screenX1 + 1, screenY1 + 1, rw - 2, rh - 2);
+                }
             }
         }
 
@@ -1483,6 +1874,13 @@ public class MainState implements State {
         if (event.isControlDown()) {
             KeyCode code = event.getCode();
 
+            // Создать схему из выделения
+            if (code == KeyCode.I && !event.isShiftDown()) {
+                openCircuitLibrary(true);
+                event.consume();
+                return;
+            }
+
             // Undo/Redo
             if (code == KeyCode.Z) {
                 if (event.isShiftDown()) {
@@ -1510,6 +1908,11 @@ public class MainState implements State {
 
             // Rotate CW (Ctrl+D)
             if (code == KeyCode.D) {
+                if (pendingCircuitDef != null) {
+                    rotatePendingCircuit(true);
+                    event.consume();
+                    return;
+                }
                 boolean hasSel = selection.hasSelection();
                 boolean hasClip = Selection.hasClipboard() || previewMode;
                 if (hasSel || hasClip) {
@@ -1522,6 +1925,11 @@ public class MainState implements State {
 
             // Rotate CCW (Ctrl+A)
             if (code == KeyCode.A) {
+                if (pendingCircuitDef != null) {
+                    rotatePendingCircuit(false);
+                    event.consume();
+                    return;
+                }
                 boolean hasSel = selection.hasSelection();
                 boolean hasClip = Selection.hasClipboard() || previewMode;
                 if (hasSel || hasClip) {
@@ -1557,6 +1965,11 @@ public class MainState implements State {
 
             // Flip V (Shift+W or Shift+S) - вертикальное отражение
             if (code == KeyCode.W || code == KeyCode.S) {
+                if (pendingCircuitDef != null) {
+                    flipPendingCircuit(false);
+                    event.consume();
+                    return;
+                }
                 if (hasSel || hasClip) {
                     applyTransform(hasSel, hasClip, TransformKind.FLIP_V, MainState::flipV);
                     if (canPlaySound()) AudioManager.getInstance().playSelect();
@@ -1567,6 +1980,11 @@ public class MainState implements State {
 
             // Flip H (Shift+A or Shift+D) - горизонтальное отражение
             if (code == KeyCode.A || code == KeyCode.D) {
+                if (pendingCircuitDef != null) {
+                    flipPendingCircuit(true);
+                    event.consume();
+                    return;
+                }
                 if (hasSel || hasClip) {
                     applyTransform(hasSel, hasClip, TransformKind.FLIP_H, MainState::flipH);
                     if (canPlaySound()) AudioManager.getInstance().playSelect();
@@ -1579,6 +1997,19 @@ public class MainState implements State {
         // Остальные клавиши (без модификаторов Ctrl/Shift)
         switch (event.getCode()) {
             case ESCAPE:
+                // ESC отменяет размещение схемы или вставку из буфера и не выходит в меню, пока есть что отменить
+                if (pendingCircuitDef != null) {
+                    cancelCircuitPlacement();
+                    return;
+                }
+                if (previewMode) {
+                    previewMode = false;
+                    selection.clear();
+                    Selection.resetClipboard();
+                    if (canPlaySound()) AudioManager.getInstance().playDeselect();
+                    requestRender();
+                    return;
+                }
                 // ESC отменяет незапущенный обратный отсчёт перед скриптом
                 if (scriptCountdownActive) {
                     cancelScriptCountdown(false);
@@ -1654,7 +2085,9 @@ public class MainState implements State {
             case D:
                 // Если не Ctrl+D и не Shift+D (уже обработаны выше)
                 if (!event.isControlDown() && !event.isShiftDown()) {
-                    if (previewMode) {
+                    if (pendingCircuitDef != null) {
+                        cancelCircuitPlacement();
+                    } else if (previewMode) {
                         previewMode = false;
                         selection.clear();
                         Selection.resetClipboard();
@@ -1662,7 +2095,6 @@ public class MainState implements State {
                             AudioManager.getInstance().playDeselect();
                         }
                         requestRender();
-                        System.out.println("Preview mode off, clipboard cleared");
                     } else if (selection.hasSelection()) {
                         selection.clear();
                         if (canPlaySound()) {
@@ -1690,7 +2122,7 @@ public class MainState implements State {
 
             case C:
                 if (selection.hasSelection() && !previewMode && !selecting) {
-                    selection.copyToClipboard();
+                    copySelectionToClipboard();
                     previewMode = true;
                     if (canPlaySound()) {
                         AudioManager.getInstance().playCopy();
@@ -1701,7 +2133,18 @@ public class MainState implements State {
                 break;
 
             case V:
-                if (Selection.hasClipboard()) {
+                if (pendingCircuitDef != null) {
+                    if (keyboardCursorActive) {
+                        if (isValidCell(keyboardCursorX, keyboardCursorY)) {
+                            placePendingCircuitAt(world.getCurrentLayer(), keyboardCursorX, keyboardCursorY);
+                        }
+                    } else {
+                        int[] cell = getCellUnderSceneCoords(lastSceneMouseX, lastSceneMouseY);
+                        if (isValidCell(cell[0], cell[1])) {
+                            placePendingCircuitAt(world.getCurrentLayer(), cell[0], cell[1]);
+                        }
+                    }
+                } else if (Selection.hasClipboard()) {
                     int px, py;
                     if (keyboardCursorActive) {
                         px = keyboardCursorX;
@@ -1718,7 +2161,6 @@ public class MainState implements State {
                         AudioManager.getInstance().playInsert();
                     }
                     requestRender();
-                    System.out.println("Paste done at (" + px + ", " + py + ")");
                 }
                 break;
 
@@ -1739,10 +2181,10 @@ public class MainState implements State {
 
     private void pasteWithUndo(int px, int py) {
         List<List<String>> clip = Selection.getClipboardBlocks();
-        if (clip.isEmpty()) return;
+        if (clip.isEmpty() && Selection.getClipboardCircuits().isEmpty()) return;
 
         int h = clip.size();
-        int w = clip.get(0).size();
+        int w = h > 0 ? clip.get(0).size() : 0;
         int layer = world.getCurrentLayer();
 
         undoManager.beginStep("paste");
@@ -1754,6 +2196,7 @@ public class MainState implements State {
 
                 String nb = clip.get(dy).get(dx);
                 if (nb == null || nb.equals("0")) continue;
+                if (world.blockTypes[world.getIdx(layer, x, y)] == World.TYPE_CIRCUIT) continue;
 
                 String ob = world.getBlock(layer, x, y);
                 boolean os = world.getSignal(layer, x, y);
@@ -1763,6 +2206,15 @@ public class MainState implements State {
 
                 undoManager.recordChange(layer, x, y, ob, nb, os, ns);
             }
+        }
+        // Схемы из буфера ставим поверх (их клетки в сетке блоков — нули)
+        for (Selection.ClipCircuit cc : Selection.getClipboardCircuits()) {
+            int tx = px + cc.relX;
+            int ty = py + cc.relY;
+            if (!world.canPlaceCircuit(cc.def, cc.rotation, cc.mirrored, layer, tx, ty)) continue;
+            CircuitInstance added = world.registerCircuit(
+                    new CircuitInstance(0, cc.def, tx, ty, layer, cc.rotation, cc.mirrored));
+            if (added != null) undoManager.recordCircuitAdd(added);
         }
         undoManager.commitStep();
     }
@@ -1806,15 +2258,28 @@ public class MainState implements State {
     private boolean transformSelection(java.util.function.UnaryOperator<Direction> dirOp,
                                        TransformKind kind) {
         if (!selection.hasSelection()) return false;
+        applyExpandedSelectionBounds();
 
         int layer = world.getCurrentLayer();
-        int minX = Math.min(selection.getStartX(), selection.getEndX());
-        int maxX = Math.max(selection.getStartX(), selection.getEndX());
-        int minY = Math.min(selection.getStartY(), selection.getEndY());
-        int maxY = Math.max(selection.getStartY(), selection.getEndY());
+        int minX = selection.getStartX();
+        int maxX = selection.getEndX();
+        int minY = selection.getStartY();
+        int maxY = selection.getEndY();
 
         int w = maxX - minX + 1;
         int h = maxY - minY + 1;
+
+        List<CircuitInstance> circuitsIn = new java.util.ArrayList<>();
+        for (CircuitInstance inst : world.getCircuitsSnapshot()) {
+            if (inst.layer != layer) continue;
+            inst.initGeometry();
+            if (inst.x >= minX && inst.y >= minY
+                    && inst.x + inst.getWidth() - 1 <= maxX
+                    && inst.y + inst.getHeight() - 1 <= maxY) {
+                circuitsIn.add(inst);
+            }
+        }
+        boolean isRot = (kind == TransformKind.ROTATE_CW || kind == TransformKind.ROTATE_CCW);
 
         String[][] src = new String[h][w];
         boolean[][] srcSignal = new boolean[h][w];
@@ -1827,18 +2292,10 @@ public class MainState implements State {
             }
         }
 
-        String[][] dst;
-        boolean[][] dstSignal;
-        int newW, newH;
-
-        if (kind == TransformKind.ROTATE_CW || kind == TransformKind.ROTATE_CCW) {
-            newW = h; newH = w;
-        } else {
-            newW = w; newH = h;
-        }
-
-        dst = new String[newH][newW];
-        dstSignal = new boolean[newH][newW];
+        int newW = isRot ? h : w;
+        int newH = isRot ? w : h;
+        String[][] dst = new String[newH][newW];
+        boolean[][] dstSignal = new boolean[newH][newW];
 
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
@@ -1855,8 +2312,85 @@ public class MainState implements State {
             }
         }
 
-        // Очищаем старую область
+        // Новые позиции и ориентации схем после преобразования области
+        final class NewCircuit {
+            CircuitDefinition def;
+            int x, y, rot;
+            boolean mir;
+        }
+        List<NewCircuit> newCircuits = new java.util.ArrayList<>();
+        for (CircuitInstance inst : circuitsIn) {
+            int fw = inst.getWidth();
+            int fh = inst.getHeight();
+            int relX = inst.x - minX;
+            int relY = inst.y - minY;
+            int newRot, nx, ny;
+            boolean newMir = inst.mirrored;
+            switch (kind) {
+                case ROTATE_CW:
+                    newRot = (inst.rotation + 1) & 3;
+                    nx = h - relY - fh;
+                    ny = relX;
+                    break;
+                case ROTATE_CCW:
+                    newRot = (inst.rotation + 3) & 3;
+                    nx = relY;
+                    ny = w - relX - fw;
+                    break;
+                case FLIP_H:
+                    newRot = (-inst.rotation) & 3;
+                    newMir = !newMir;
+                    nx = w - relX - fw;
+                    ny = relY;
+                    break;
+                case FLIP_V:
+                    newRot = (2 - inst.rotation) & 3;
+                    newMir = !newMir;
+                    nx = relX;
+                    ny = h - relY - fh;
+                    break;
+                default:
+                    newRot = inst.rotation;
+                    nx = relX;
+                    ny = relY;
+                    break;
+            }
+            NewCircuit nc = new NewCircuit();
+            nc.def = inst.def;
+            nc.x = minX + nx;
+            nc.y = minY + ny;
+            nc.rot = newRot;
+            nc.mir = newMir;
+
+            int nfw = CircuitInstance.footprintWidth(nc.def, newRot);
+            int nfh = CircuitInstance.footprintHeight(nc.def, newRot);
+            if (nc.x < 0 || nc.y < 0
+                    || nc.x + nfw > world.getSize() || nc.y + nfh > world.getSize()) {
+                return false;
+            }
+            // Вне старой области клетки под новую схему должны быть свободны
+            for (int oy = 0; oy < nfh; oy++) {
+                for (int ox = 0; ox < nfw; ox++) {
+                    int wx = nc.x + ox, wy = nc.y + oy;
+                    boolean inOldArea = wx >= minX && wx <= maxX && wy >= minY && wy <= maxY;
+                    if (!inOldArea) {
+                        int idx = world.getIdx(layer, wx, wy);
+                        if (world.blockTypes[idx] != World.TYPE_EMPTY) return false;
+                    }
+                }
+            }
+            newCircuits.add(nc);
+        }
+
         undoManager.beginStep("transform");
+
+        // 1) Снимаем старые схемы
+        for (CircuitInstance inst : circuitsIn) {
+            CircuitInstance removed = world.unregisterCircuit(inst.id);
+            if (removed != null) undoManager.recordCircuitRemove(removed);
+        }
+
+        // 2) Очищаем старую область от блоков
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int wx = minX + x, wy = minY + y;
@@ -1869,24 +2403,31 @@ public class MainState implements State {
             }
         }
 
-        // Пишем новую (в той же левой-верхней точке, размер мог измениться)
+        // 3) Пишем новые блоки (клетки будущих схем в dst уже нулевые)
         for (int y = 0; y < newH; y++) {
             for (int x = 0; x < newW; x++) {
                 int wx = minX + x, wy = minY + y;
                 if (!isValidCell(wx, wy)) continue;
-
                 String nb = dst[y][x];
                 if (nb == null || nb.equals("0")) continue;
+                int cellIdx = world.getIdx(layer, wx, wy);
+                if (world.blockTypes[cellIdx] == World.TYPE_CIRCUIT) continue;
 
                 String ob = world.getBlock(layer, wx, wy);
                 boolean os = world.getSignal(layer, wx, wy);
-
                 world.setBlock(layer, wx, wy, nb);
                 boolean ns = world.getSignal(layer, wx, wy);
-
                 undoManager.recordChange(layer, wx, wy, ob, nb, os, ns);
             }
         }
+
+        // 4) Ставим преобразованные схемы
+        for (NewCircuit nc : newCircuits) {
+            CircuitInstance added = world.registerCircuit(
+                    new CircuitInstance(0, nc.def, nc.x, nc.y, layer, nc.rot, nc.mir));
+            if (added != null) undoManager.recordCircuitAdd(added);
+        }
+
         undoManager.commitStep();
 
         // Обновляем рамку выделения под новые размеры
@@ -1907,6 +2448,9 @@ public class MainState implements State {
         int h = clip.size();
         int w = clip.get(0).size();
 
+        boolean isRot = (kind == TransformKind.ROTATE_CW || kind == TransformKind.ROTATE_CCW);
+        List<Selection.ClipCircuit> oldCircuits = new java.util.ArrayList<>(Selection.getClipboardCircuits());
+
         // 1) Новая геометрия
         String[][] src = new String[h][w];
         for (int y = 0; y < h; y++) {
@@ -1916,12 +2460,9 @@ public class MainState implements State {
             }
         }
 
-        String[][] dst;
-        if (kind == TransformKind.ROTATE_CW || kind == TransformKind.ROTATE_CCW) {
-            dst = new String[w][h];
-        } else {
-            dst = new String[h][w];
-        }
+        int newH = isRot ? w : h;
+        int newW = isRot ? h : w;
+        String[][] dst = new String[newH][newW];
 
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
@@ -1940,10 +2481,46 @@ public class MainState implements State {
             }
         }
 
-        // 2) Записываем обратно в буфер (мутация in-place)
-        int newH = dst.length;
-        int newW = dst[0].length;
+        // 2) Схемы в буфере: позиции и ориентация
+        List<Selection.ClipCircuit> newCircuits = new java.util.ArrayList<>();
+        for (Selection.ClipCircuit cc : oldCircuits) {
+            int fw = CircuitInstance.footprintWidth(cc.def, cc.rotation);
+            int fh = CircuitInstance.footprintHeight(cc.def, cc.rotation);
+            int newRot, nx, ny;
+            boolean newMir = cc.mirrored;
+            switch (kind) {
+                case ROTATE_CW:
+                    newRot = (cc.rotation + 1) & 3;
+                    nx = h - cc.relY - fh;
+                    ny = cc.relX;
+                    break;
+                case ROTATE_CCW:
+                    newRot = (cc.rotation + 3) & 3;
+                    nx = cc.relY;
+                    ny = w - cc.relX - fw;
+                    break;
+                case FLIP_H:
+                    newRot = (-cc.rotation) & 3;
+                    newMir = !newMir;
+                    nx = w - cc.relX - fw;
+                    ny = cc.relY;
+                    break;
+                case FLIP_V:
+                    newRot = (2 - cc.rotation) & 3;
+                    newMir = !newMir;
+                    nx = cc.relX;
+                    ny = h - cc.relY - fh;
+                    break;
+                default:
+                    newRot = cc.rotation;
+                    nx = cc.relX;
+                    ny = cc.relY;
+                    break;
+            }
+            newCircuits.add(new Selection.ClipCircuit(cc.def, nx, ny, newRot, newMir));
+        }
 
+        // 3) Записываем обратно в буфер (мутация in-place)
         clip.clear();
         for (int y = 0; y < newH; y++) {
             List<String> row = new java.util.ArrayList<>(newW);
@@ -1952,6 +2529,7 @@ public class MainState implements State {
             }
             clip.add(row);
         }
+        Selection.setClipboardCircuits(newCircuits);
 
         requestRender();
         return true;
@@ -1989,9 +2567,19 @@ public class MainState implements State {
         boolean hasSel = selection.hasSelection();
         boolean hasClip = Selection.hasClipboard() || previewMode;
 
-        if (!hasSel && !hasClip) return;
-
         java.util.List<ContextMenuPopup.Item> items = new java.util.ArrayList<>();
+
+        // ===== СХЕМА В РУКАХ: повороты/отражения призрака =====
+        if (pendingCircuitDef != null) {
+            items.add(new ContextMenuPopup.Item("ROTATE CW  (Ctrl+D)", () -> rotatePendingCircuit(true)));
+            items.add(new ContextMenuPopup.Item("ROTATE CCW  (Ctrl+A)", () -> rotatePendingCircuit(false)));
+            items.add(new ContextMenuPopup.Item("FLIP H  (Shift+A / D)", () -> flipPendingCircuit(true)));
+            items.add(new ContextMenuPopup.Item("FLIP V  (Shift+W / S)", () -> flipPendingCircuit(false)));
+            ContextMenuPopup.show(owner, screenX, screenY, items);
+            return;
+        }
+
+        if (!hasSel && !hasClip) return;
 
         // ===== РЕЖИМ "В РУКАХ" (буфер) =====
         if (hasClip) {
@@ -2003,18 +2591,13 @@ public class MainState implements State {
                     requestRender();
                 }
             }));
-            items.add(new ContextMenuPopup.Item("DESELECT", () -> {
-                previewMode = false;
-                selection.clear();
-                Selection.resetClipboard();
-                requestRender();
-            }));
         }
 
         // ===== РЕЖИМ "ВЫДЕЛЕНО" (буфера нет) =====
         else if (hasSel) {
+            items.add(new ContextMenuPopup.Item("SAVE AS CIRCUIT  (Ctrl+I)", () -> openCircuitLibrary(true)));
             items.add(new ContextMenuPopup.Item("COPY", () -> {
-                selection.copyToClipboard();
+                copySelectionToClipboard();
                 previewMode = true;
                 requestRender();
             }));
@@ -2023,7 +2606,7 @@ public class MainState implements State {
                 previewMode = true;
                 requestRender();
             }));
-            items.add(new ContextMenuPopup.Item("REMOVE", () -> {
+            items.add(ContextMenuPopup.Item.confirm("REMOVE", "CONFIRM REMOVE?", () -> {
                 deleteSelectionWithUndo();
                 selection.clear();
                 simulationEngine.markWorldChanged();
@@ -2116,7 +2699,16 @@ public class MainState implements State {
                 int[] cell = getCellUnderSceneCoords(event.getSceneX(), event.getSceneY());
                 int layer = world.getCurrentLayer();
 
-                if (isValidCell(cell[0], cell[1]) &&
+                if (pendingCircuitDef != null) {
+                    lastCircuitPlacedX = -1;
+                    lastCircuitPlacedY = -1;
+                    placeCircuitAtScene(event.getSceneX(), event.getSceneY());
+                } else if (previewMode && Selection.hasClipboard()) {
+                    // Содержимое в руках ставится по ЛКМ (как штамп), пока не нажата D/Esc
+                    lastPlacedCellX = -1;
+                    lastPlacedCellY = -1;
+                    placeClipboardAtScene(event.getSceneX(), event.getSceneY());
+                } else if (isValidCell(cell[0], cell[1]) &&
                         world.blockTypes[world.getIdx(layer, cell[0], cell[1])] == World.TYPE_TEXT) {
                     openTextEditor(cell[0], cell[1]);
                 } else {
@@ -2140,6 +2732,8 @@ public class MainState implements State {
         if (event.getButton() == MouseButton.PRIMARY) {
             lastPlacedCellX = -1;
             lastPlacedCellY = -1;
+            lastCircuitPlacedX = -1;
+            lastCircuitPlacedY = -1;
         }
     }
 
@@ -2160,8 +2754,6 @@ public class MainState implements State {
             }
         }
 
-        if (panning && !overPalette) { /* как раньше */ }
-
         if (panning && !overPalette) {
             double dx = event.getSceneX() - lastMouseX;
             double dy = event.getSceneY() - lastMouseY;
@@ -2170,8 +2762,14 @@ public class MainState implements State {
             lastMouseY = event.getSceneY();
             requestRender();
         } else if (event.getButton() == MouseButton.PRIMARY && !overPalette
-                && !selecting && !previewMode && !deleteMode) {
-            placeBlock(event.getSceneX(), event.getSceneY());
+                && !selecting && !deleteMode) {
+            if (pendingCircuitDef != null) {
+                placeCircuitAtScene(event.getSceneX(), event.getSceneY());
+            } else if (previewMode && Selection.hasClipboard()) {
+                placeClipboardAtScene(event.getSceneX(), event.getSceneY());
+            } else if (!previewMode) {
+                placeBlock(event.getSceneX(), event.getSceneY());
+            }
         }
 
         if (selecting) {
@@ -2187,7 +2785,7 @@ public class MainState implements State {
         lastSceneMouseX = event.getSceneX();
         lastSceneMouseY = event.getSceneY();
 
-        if (previewMode || selecting || keyboardCursorActive) {
+        if (previewMode || selecting || keyboardCursorActive || pendingCircuitDef != null) {
             requestRender();
         }
     }
@@ -2202,7 +2800,6 @@ public class MainState implements State {
 
         double factor = deltaY > 0 ? 1.1 : 0.9;
         camera.zoom(factor, event.getSceneX(), event.getSceneY());
-        SpriteManager.getInstance().trimRotatedCache();
         requestRender();
     }
 

@@ -26,7 +26,7 @@ procedure write_data_byte {
     i = i + 1
     bit = bit + 1
     if (i < 8) goto loop
-    sleep_ms 2
+    sleep_ms 3
     return
 }
         

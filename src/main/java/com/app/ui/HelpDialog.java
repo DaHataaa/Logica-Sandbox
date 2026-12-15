@@ -11,6 +11,7 @@ import javafx.stage.Modality;
 import javafx.stage.Stage;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -37,7 +38,7 @@ public class HelpDialog {
         try {
             Path helpPath = Config.getDataDir().resolve("help_text.txt");
             if (Files.exists(helpPath)) {
-                String content = new String(Files.readAllBytes(helpPath));
+                String content = new String(Files.readAllBytes(helpPath), StandardCharsets.UTF_8);
                 textArea.setText(content);
             } else {
                 textArea.setText(

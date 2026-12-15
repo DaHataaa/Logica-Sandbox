@@ -1,10 +1,15 @@
 package com.app.graphics;
 
+import com.app.Config;
+import com.app.circuit.CircuitDefinition;
+import com.app.circuit.CircuitInstance;
+import com.app.circuit.CircuitRenderer;
 import com.app.core.Direction;
 import com.app.core.World;
 import javafx.geometry.VPos;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.image.PixelFormat;
 import javafx.scene.image.PixelWriter;
 import javafx.scene.image.WritableImage;
 import javafx.scene.paint.Color;
@@ -12,8 +17,10 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class GridRenderer {
@@ -31,9 +38,37 @@ public class GridRenderer {
     // вместо спрайтов рисуем квадрат по центру клетки со стороной в половину клетки
     private static final int TINY_CELL_THRESHOLD = 5;
 
-    private final Map<String, Map<Integer, Map<String, WritableImage>>> spriteImageCache = new HashMap<>();
+    // ===== Кадровый буфер: клетки + сетка рисуются в int[] и выводятся одним drawImage =====
+    private int[] frame = new int[0];
+    private WritableImage frameImage;
+    private PixelWriter framePixelWriter;
+    private int frameW = 0, frameH = 0;
+    private boolean frameDirty = true;
+    private int lastFrameRevision = -1;
+    private int lastFrameLayer = -1;
+    private int lastFrameW = 0, lastFrameH = 0;
+    private double lastFrameCamX = Double.NaN, lastFrameCamY = Double.NaN, lastFrameCamZoom = Double.NaN;
+    private int bgArgb, signalArgb, gridArgb;
+    private int[] screenXs = new int[0];
+    private int[] screenYs = new int[0];
 
-    // КЭШ WritableImage ДЛЯ drawSprite (по идентичности int[])
+    // Кэш готовых непрозрачных тайлов клеток: (cellSize) -> (type, dir, lit) -> int[cellSize^2]
+    private static final int TILE_SLOTS = 11 * 4 * 2;
+    private static final int TILE_CACHE_MAX_SETS = 32;
+    private static final long TILE_CACHE_MAX_PIXELS = 6_000_000L;
+
+    private static final class CellTileSet {
+        final int[][] tiles = new int[TILE_SLOTS][];
+        long pixels = 0;
+    }
+
+    private final java.util.LinkedHashMap<Integer, CellTileSet> tileCache =
+            new java.util.LinkedHashMap<>(16, 0.75f, true);
+    private long tileCachePixels = 0;
+    private final Map<String, Integer> blockArgbCache = new HashMap<>();
+
+    // Кэш WritableImage ДЛЯ drawSprite (по идентичности int[])
+    private static final int SPRITE_ARRAY_CACHE_MAX = 256;
     private final IdentityHashMap<int[], WritableImage> spriteArrayImageCache = new IdentityHashMap<>();
 
     // КЭШ ЦВЕТОВ
@@ -41,14 +76,50 @@ public class GridRenderer {
     private Color signalOnColor;
     private Color gridColor;
     private Color textColor;
-    private final Map<String, Color> blockColorCache = new HashMap<>();
-
     // КЭШ ШРИФТА
-    private Font simplifiedFont;
-    private int simplifiedFontSize = -1;
-
     private Font textFont;
     private double textFontSize = -1;
+
+    // Интегральные схемы
+    private int circuitPreviewMinPx = 384;
+    private java.util.function.IntFunction<boolean[]> circuitSignalsProvider;
+    private java.util.function.IntFunction<Integer> circuitSignalVersionProvider;
+
+    // Кэш растрового превью внутренней схемы (по одному изображению на экземпляр)
+    private static final int PREVIEW_IMG_MAX_DIM = 1024;
+    private static final long PREVIEW_IMG_MAX_PIXELS = 700_000L;
+    private static final int PREVIEW_CACHE_MAX_ENTRIES = 24;
+    private static final long PREVIEW_CACHE_MAX_TOTAL_PIXELS = 6_000_000L;
+
+    private static final class CircuitPreviewEntry {
+        final CircuitDefinition def;
+        final int w, h;
+        final int rotation;
+        final boolean mirrored;
+        final int version;
+        final WritableImage image;
+
+        CircuitPreviewEntry(CircuitDefinition def, int w, int h, int rotation, boolean mirrored,
+                            int version, WritableImage image) {
+            this.def = def;
+            this.w = w;
+            this.h = h;
+            this.rotation = rotation;
+            this.mirrored = mirrored;
+            this.version = version;
+            this.image = image;
+        }
+    }
+
+    private final java.util.LinkedHashMap<Integer, CircuitPreviewEntry> circuitPreviewCache =
+            new java.util.LinkedHashMap<>(16, 0.75f, true);
+    private long circuitPreviewCachePixels = 0;
+
+    // Кэш списка схем и максимальной длины текста на слой (не пересчитываем каждый кадр)
+    private List<CircuitInstance> cachedCircuits = java.util.Collections.emptyList();
+    private int cachedCircuitsRevision = -1;
+    private int[] maxTextCellsCache;
+    private int maxTextCellsRevision = -1;
 
     // id → имя (совпадает с TYPE_* в World)
     private static final String[] TYPE_NAMES = {
@@ -104,33 +175,57 @@ public class GridRenderer {
         this.signalOnColor = Color.web(colors.getSignalOn());
         this.gridColor = Color.web(colors.getGrid());
         this.textColor = Color.web(colors.getText());
-        this.blockColorCache.clear();
-
+        this.bgArgb = toArgb(bgColor);
+        this.signalArgb = toArgb(signalOnColor);
+        this.gridArgb = toArgb(gridColor);
+        this.blockArgbCache.clear();
+        this.tileCache.clear();
+        this.tileCachePixels = 0;
         this.textFont = null;
         this.textFontSize = -1;
-        this.simplifiedFont = null;
-        this.simplifiedFontSize = -1;
+        this.circuitPreviewMinPx = Config.getInstance().getCircuitPreviewMinPx();
+        this.spriteArrayImageCache.clear();
+        this.circuitPreviewCache.clear();
+        this.circuitPreviewCachePixels = 0;
+        this.maxTextCellsCache = null;
+        this.maxTextCellsRevision = -1;
+        this.frameDirty = true;
+    }
+
+    private static int toArgb(Color c) {
+        int a = (int) Math.round(c.getOpacity() * 255.0);
+        int r = (int) Math.round(c.getRed() * 255.0);
+        int g = (int) Math.round(c.getGreen() * 255.0);
+        int b = (int) Math.round(c.getBlue() * 255.0);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    /** Источник живых сигналов внутренних схем (обычно SimulationEngine::getCircuitSignals). */
+    public void setCircuitSignalsProvider(java.util.function.IntFunction<boolean[]> provider) {
+        this.circuitSignalsProvider = provider;
+    }
+
+    /** Источник версии состояния сигналов схем (обычно SimulationEngine::getCircuitSignalVersion). */
+    public void setCircuitSignalVersionProvider(java.util.function.IntFunction<Integer> provider) {
+        this.circuitSignalVersionProvider = provider;
     }
 
     public void clearSpriteArrayCache() {
         spriteArrayImageCache.clear();
     }
 
-    private Color getBlockColor(String name) {
-        Color c = blockColorCache.get(name);
-        if (c == null) {
+    private int getBlockArgb(String name) {
+        Integer cached = blockArgbCache.get(name);
+        if (cached != null) return cached;
+        Color c;
+        try {
             c = Color.web(colors.getColorForBlock(name));
-            blockColorCache.put(name, c);
+        } catch (Exception e) {
+            c = gridColor;
         }
-        return c;
-    }
-
-    private Font getSimplifiedFont(int size) {
-        if (simplifiedFont == null || simplifiedFontSize != size) {
-            simplifiedFont = Font.font(size);
-            simplifiedFontSize = size;
-        }
-        return simplifiedFont;
+        int argb = toArgb(c);
+        blockArgbCache.put(name, argb);
+        return argb;
     }
 
     private Font getTextFont(double size) {
@@ -141,155 +236,385 @@ public class GridRenderer {
         return textFont;
     }
 
-    private String getCacheKey(Direction dir, boolean signalOn) {
-        return dir.toString() + "_" + signalOn;
+    /** Сброс кэшей изображений (например, при смене текстурпака). */
+    public void clearImageCaches() {
+        tileCache.clear();
+        tileCachePixels = 0;
+        spriteArrayImageCache.clear();
+        circuitPreviewCache.clear();
+        circuitPreviewCachePixels = 0;
+        frameDirty = true;
     }
 
-    private WritableImage getCachedSprite(String spriteName, int size, Direction dir, boolean signalOn) {
-        Map<Integer, Map<String, WritableImage>> sizeMap = spriteImageCache.get(spriteName);
-        if (sizeMap == null) {
-            sizeMap = new HashMap<>();
-            spriteImageCache.put(spriteName, sizeMap);
+    // ============================================================
+    // Тайлы клеток
+    // ============================================================
+
+    private CellTileSet getTileSet(int cellSize) {
+        CellTileSet set = tileCache.get(cellSize);
+        if (set == null) {
+            set = new CellTileSet();
+            tileCache.put(cellSize, set);
+        }
+        return set;
+    }
+
+    private int[] getTile(CellTileSet set, int typeId, int dirIdx, int cellSize, boolean lit) {
+        int slot = ((typeId * 4) + (dirIdx & 3)) * 2 + (lit ? 1 : 0);
+        if (slot < 0 || slot >= TILE_SLOTS) slot = 0;
+        int[] tile = set.tiles[slot];
+        if (tile != null) return tile;
+
+        tile = buildTile(typeId, dirIdx, cellSize, lit);
+        set.tiles[slot] = tile;
+        long px = (long) cellSize * cellSize;
+        set.pixels += px;
+        tileCachePixels += px;
+        trimTileCache(cellSize);
+        return tile;
+    }
+
+    private void trimTileCache(int keepCellSize) {
+        while (tileCache.size() > TILE_CACHE_MAX_SETS || tileCachePixels > TILE_CACHE_MAX_PIXELS) {
+            java.util.Iterator<Map.Entry<Integer, CellTileSet>> it = tileCache.entrySet().iterator();
+            if (!it.hasNext()) break;
+            Map.Entry<Integer, CellTileSet> eldest = it.next();
+            if (eldest.getKey() == keepCellSize && tileCache.size() == 1) break;
+            tileCachePixels -= eldest.getValue().pixels;
+            it.remove();
+        }
+    }
+
+    private int[] buildTile(int typeId, int dirIdx, int cellSize, boolean lit) {
+        int[] tile = new int[cellSize * cellSize];
+        Arrays.fill(tile, lit ? signalArgb : bgArgb);
+        String blockName = (typeId >= 0 && typeId < TYPE_NAMES.length) ? TYPE_NAMES[typeId] : "0";
+
+        if (cellSize <= TINY_CELL_THRESHOLD) {
+            int dotSize = Math.max(1, cellSize / 2);
+            int off = (cellSize - dotSize) / 2;
+            int col = getBlockArgb(blockName);
+            for (int y = 0; y < dotSize; y++) {
+                int row = (off + y) * cellSize + off;
+                for (int x = 0; x < dotSize; x++) tile[row + x] = col;
+            }
+            return tile;
         }
 
-        Map<String, WritableImage> dirMap = sizeMap.get(size);
-        if (dirMap == null) {
-            dirMap = new HashMap<>();
-            sizeMap.put(size, dirMap);
-        }
-
-        String key = getCacheKey(dir, signalOn);
-        WritableImage cached = dirMap.get(key);
-
-        if (cached != null) {
-            return cached;
-        }
-
-        int[] sprite = spriteManager.getSpriteWithDirection(spriteName, size, dir, signalOn);
-        if (sprite == null) return null;
-
-        WritableImage image = new WritableImage(size, size);
-        PixelWriter pw = image.getPixelWriter();
-
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                int color = sprite[y * size + x];
-                if ((color & 0xFF000000) != 0) {
-                    pw.setArgb(x, y, color);
+        Direction spriteDir = DIR_BY_INDEX[dirIdx & 3];
+        int[] sprite = spriteManager.getSpriteWithDirection(blockName, cellSize, spriteDir, false);
+        if (sprite != null && sprite.length == cellSize * cellSize) {
+            for (int i = 0; i < tile.length; i++) {
+                int c = sprite[i];
+                int a = (c >>> 24) & 0xFF;
+                if (a == 0) continue;
+                if (a == 255) {
+                    tile[i] = c;
+                } else {
+                    int bg = tile[i];
+                    int r = (((c >> 16) & 0xFF) * a + ((bg >> 16) & 0xFF) * (255 - a)) / 255;
+                    int g = (((c >> 8) & 0xFF) * a + ((bg >> 8) & 0xFF) * (255 - a)) / 255;
+                    int b = ((c & 0xFF) * a + (bg & 0xFF) * (255 - a)) / 255;
+                    tile[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
                 }
             }
         }
+        return tile;
+    }
 
-        dirMap.put(key, image);
-        return image;
+    // ============================================================
+    // Кадровый буфер и базовый проход (клетки + сигналы + сетка)
+    // ============================================================
+
+    private void ensureFrame(int cw, int ch) {
+        if (frameW == cw && frameH == ch && frameImage != null) return;
+        frameW = cw;
+        frameH = ch;
+        frame = new int[cw * ch];
+        frameImage = new WritableImage(cw, ch);
+        framePixelWriter = frameImage.getPixelWriter();
+        frameDirty = true;
     }
 
     public void render() {
-        if (canvas.getWidth() <= 0 || canvas.getHeight() <= 0) return;
+        double cwD = canvas.getWidth();
+        double chD = canvas.getHeight();
+        if (cwD <= 0 || chD <= 0) return;
+        int cw = (int) Math.ceil(cwD);
+        int ch = (int) Math.ceil(chD);
+        ensureFrame(cw, ch);
 
         int cellScreenSize = camera.getCellScreenSize();
         int currentLayer = world.getCurrentLayer();
+        int revision = world.getRenderRevision();
+        double camX = camera.getX(), camY = camera.getY(), camZoom = camera.getZoom();
 
-        // Оптимизация: смещение для плоских массивов
-        int layerOffset = currentLayer * world.sizeSq;
-        boolean[] signals = world.getSignalsArray();
+        boolean same = !frameDirty && lastFrameW == cw && lastFrameH == ch
+                && lastFrameRevision == revision && lastFrameLayer == currentLayer
+                && lastFrameCamX == camX && lastFrameCamY == camY && lastFrameCamZoom == camZoom;
+        if (!same) {
+            buildBaseFrame(cw, ch, currentLayer, cellScreenSize);
+            framePixelWriter.setPixels(0, 0, cw, ch, PixelFormat.getIntArgbInstance(), frame, 0, cw);
+            lastFrameW = cw;
+            lastFrameH = ch;
+            lastFrameRevision = revision;
+            lastFrameLayer = currentLayer;
+            lastFrameCamX = camX;
+            lastFrameCamY = camY;
+            lastFrameCamZoom = camZoom;
+            frameDirty = false;
+        }
+
+        // Один вывод готового кадра на Canvas
+        gc.drawImage(frameImage, 0, 0);
+
+        // Схемы и текст — поверх базового кадра
+        renderCircuits(currentLayer, cellScreenSize);
+        int startX = Math.max(0, camera.getVisibleStartX(worldSizeCells));
+        int startY = Math.max(0, camera.getVisibleStartY(worldSizeCells));
+        int endX = Math.min(worldSizeCells, camera.getVisibleEndX(worldSizeCells));
+        int endY = Math.min(worldSizeCells, camera.getVisibleEndY(worldSizeCells));
+        renderTextBlocks(currentLayer, startX, startY, endX, endY, cellScreenSize);
+    }
+
+    private void buildBaseFrame(int cw, int ch, int layer, int cellScreenSize) {
+        Arrays.fill(frame, bgArgb);
 
         int startX = Math.max(0, camera.getVisibleStartX(worldSizeCells));
         int startY = Math.max(0, camera.getVisibleStartY(worldSizeCells));
         int endX = Math.min(worldSizeCells, camera.getVisibleEndX(worldSizeCells));
         int endY = Math.min(worldSizeCells, camera.getVisibleEndY(worldSizeCells));
+        int cols = endX - startX;
+        int rows = endY - startY;
+        if (cols <= 0 || rows <= 0) return;
 
-        int visibleCells = (endX - startX) * (endY - startY);
-        boolean useSimplifiedRendering = cellScreenSize > 64 && visibleCells > 5000;
+        if (screenXs.length < cols + 1) screenXs = new int[cols + 1];
+        if (screenYs.length < rows + 1) screenYs = new int[rows + 1];
+        // Единая целочисленная решётка: шаг клетки ровно cellScreenSize пикселей,
+        // привязанная к мировому нулю — соседние тайлы стыкуются без щелей и перекрытий.
+        int baseX = (int) Math.round(camera.worldToScreenX(0)) + startX * cellScreenSize;
+        int baseY = (int) Math.round(camera.worldToScreenY(0)) + startY * cellScreenSize;
+        for (int i = 0; i <= cols; i++) {
+            screenXs[i] = baseX + i * cellScreenSize;
+        }
+        for (int j = 0; j <= rows; j++) {
+            screenYs[j] = baseY + j * cellScreenSize;
+        }
 
-        gc.setFill(bgColor);
-        gc.fillRect(0, 0, canvas.getWidth(), canvas.getHeight());
-
-        // ===== ПРОХОД 1: фоны + спрайты / точки =====
+        int layerOffset = layer * world.sizeSq;
+        boolean[] signals = world.getSignalsArray();
+        int[] blockTypes = world.blockTypes;
+        int[] blockDirs = world.blockDirs;
+        CellTileSet tileSet = getTileSet(cellScreenSize);
         for (int y = startY; y < endY; y++) {
+            int iy = screenYs[y - startY];
             int rowStart = layerOffset + y * worldSizeCells;
             for (int x = startX; x < endX; x++) {
                 int idx = rowStart + x;
+                int typeId = blockTypes[idx];
+                if (typeId == World.TYPE_EMPTY || typeId == World.TYPE_CIRCUIT) continue;
+                int dirIdx = blockDirs[idx] & 3;
+                int[] tile = getTile(tileSet, typeId, dirIdx, cellScreenSize, signals[idx]);
+                blitTile(tile, cellScreenSize, screenXs[x - startX], iy, cw, ch);
+            }
+        }
+        drawGridLines(cols, rows, cellScreenSize, cw, ch);
+    }
 
-                int typeId = world.blockTypes[idx];
-                int dirIdx = world.blockDirs[idx];
-                boolean hasSignal = signals[idx];
-
-                // Каждая клетка — от своей world-координаты через worldToScreenX
-                double screenX = camera.worldToScreenX(x * baseCellSize);
-                double screenY = camera.worldToScreenY(y * baseCellSize);
-                int ix = (int) Math.round(screenX);
-                int iy = (int) Math.round(screenY);
-
-                if (hasSignal) {
-                    gc.setFill(signalOnColor);
-                    gc.fillRect(ix, iy, cellScreenSize, cellScreenSize);
-                }
-
-                if (typeId != World.TYPE_EMPTY) {
-                    String blockName = (typeId >= 0 && typeId < TYPE_NAMES.length)
-                            ? TYPE_NAMES[typeId] : "0";
-
-                    // <<< TINY: крошечные клетки — квадрат по центру, сторона = половина клетки
-                    if (cellScreenSize <= TINY_CELL_THRESHOLD) {
-                        gc.setFill(getBlockColor(blockName));
-                        int dotSize = Math.max(1, cellScreenSize / 2);
-                        int offset = (cellScreenSize - dotSize) / 2;
-                        gc.fillRect(ix + offset, iy + offset, dotSize, dotSize);
-                    } else if (useSimplifiedRendering && cellScreenSize > 32) {
-                        // Крупный зум при большом числе видимых клеток — упрощённый режим с буквой
-                        gc.setFill(getBlockColor(blockName));
-                        gc.fillRect(ix, iy, cellScreenSize, cellScreenSize);
-                        gc.setFill(Color.WHITE);
-                        gc.setFont(getSimplifiedFont(cellScreenSize / 2));
-                        gc.fillText(blockName.substring(0, 1).toUpperCase(),
-                                ix + cellScreenSize / 3.0, iy + cellScreenSize / 1.5);
-                    } else {
-                        Direction spriteDir = DIR_BY_INDEX[dirIdx & 3];
-                        WritableImage spriteImage = getCachedSprite(blockName, cellScreenSize, spriteDir, false);
-                        if (spriteImage != null) {
-                            gc.drawImage(spriteImage, ix, iy);
-                        }
+    private void blitTile(int[] tile, int cellSize, int dx, int dy, int cw, int ch) {
+        // Быстрый путь: клетка целиком в кадре
+        if (dx >= 0 && dy >= 0 && dx + cellSize <= cw && dy + cellSize <= ch) {
+            int src = 0;
+            int dst = dy * cw + dx;
+            if (cellSize <= 5) {
+                // Мелкие клетки: без накладных расходов System.arraycopy на каждую строку
+                for (int row = 0; row < cellSize; row++) {
+                    for (int col = 0; col < cellSize; col++) {
+                        frame[dst + col] = tile[src + col];
                     }
+                    src += cellSize;
+                    dst += cw;
                 }
+                return;
             }
+            for (int row = 0; row < cellSize; row++, src += cellSize, dst += cw) {
+                System.arraycopy(tile, src, frame, dst, cellSize);
+            }
+            return;
         }
+        int sx = 0, sy = 0, w = cellSize, h = cellSize;
+        if (dx < 0) { sx = -dx; w += dx; dx = 0; }
+        if (dy < 0) { sy = -dy; h += dy; dy = 0; }
+        if (dx + w > cw) w = cw - dx;
+        if (dy + h > ch) h = ch - dy;
+        if (w <= 0 || h <= 0) return;
+        for (int row = 0; row < h; row++) {
+            System.arraycopy(tile, (sy + row) * cellSize + sx, frame, (dy + row) * cw + dx, w);
+        }
+    }
 
-        // ===== ПРОХОД 2: сетка =====
-        double firstCellScreenX = camera.worldToScreenX(startX * baseCellSize);
-        double lastCellScreenX = camera.worldToScreenX(endX * baseCellSize);
-        double firstCellScreenY = camera.worldToScreenY(startY * baseCellSize);
-        double lastCellScreenY = camera.worldToScreenY(endY * baseCellSize);
-
-        gc.setStroke(gridColor);
-
+    private void drawGridLines(int cols, int rows, int cellScreenSize, int cw, int ch) {
+        int x0 = screenXs[0], x1 = screenXs[cols];
+        int y0 = screenYs[0], y1 = screenYs[rows];
+        int xa = Math.max(0, Math.min(x0, x1));
+        int xb = Math.min(cw - 1, Math.max(x0, x1));
+        int ya = Math.max(0, Math.min(y0, y1));
+        int yb = Math.min(ch - 1, Math.max(y0, y1));
         if (cellScreenSize >= 10) {
-            gc.setLineWidth(1);
-            gc.beginPath();
-            for (int x = startX; x <= endX; x++) {
-                double screenX = camera.worldToScreenX(x * baseCellSize);
-                if (screenX >= firstCellScreenX - 10 && screenX <= lastCellScreenX + 10) {
-                    gc.moveTo(screenX, firstCellScreenY);
-                    gc.lineTo(screenX, lastCellScreenY);
+            if (ya <= yb) {
+                for (int i = 0; i <= cols; i++) {
+                    int x = screenXs[i];
+                    if (x < 0 || x >= cw) continue;
+                    for (int y = ya; y <= yb; y++) frame[y * cw + x] = gridArgb;
                 }
             }
-            for (int y = startY; y <= endY; y++) {
-                double screenY = camera.worldToScreenY(y * baseCellSize);
-                if (screenY >= firstCellScreenY - 10 && screenY <= lastCellScreenY + 10) {
-                    gc.moveTo(firstCellScreenX, screenY);
-                    gc.lineTo(lastCellScreenX, screenY);
+            if (xa <= xb) {
+                for (int j = 0; j <= rows; j++) {
+                    int y = screenYs[j];
+                    if (y < 0 || y >= ch) continue;
+                    int row = y * cw;
+                    for (int x = xa; x <= xb; x++) frame[row + x] = gridArgb;
                 }
             }
-            gc.stroke();
         } else {
-            gc.setLineWidth(2.0);
-            gc.strokeRect(firstCellScreenX, firstCellScreenY,
-                    lastCellScreenX - firstCellScreenX,
-                    lastCellScreenY - firstCellScreenY);
+            if (ya <= yb && xa <= xb) {
+                int rowA = ya * cw, rowB = yb * cw;
+                for (int x = xa; x <= xb; x++) {
+                    frame[rowA + x] = gridArgb;
+                    frame[rowB + x] = gridArgb;
+                }
+            }
+            if (xa <= xb && ya <= yb) {
+                for (int y = ya; y <= yb; y++) {
+                    frame[y * cw + xa] = gridArgb;
+                    frame[y * cw + xb] = gridArgb;
+                }
+            }
+        }
+    }
+    private List<CircuitInstance> getCircuitsForRender() {
+        int rev = world.getCircuitsRevision();
+        if (rev == cachedCircuitsRevision) return cachedCircuits;
+
+        cachedCircuits = world.getCircuitsSnapshot();
+        cachedCircuitsRevision = rev;
+        if (cachedCircuits.isEmpty()) {
+            circuitPreviewCache.clear();
+            circuitPreviewCachePixels = 0;
+            return cachedCircuits;
         }
 
-        // ===== ПРОХОД 3: текст поверх всего =====
-        renderTextBlocks(currentLayer, startX, startY, endX, endY, cellScreenSize);
+        // Убираем из кэша превью экземпляры, которых больше нет в мире (только при изменении списка)
+        java.util.HashSet<Integer> alive = new java.util.HashSet<>();
+        for (CircuitInstance ci : cachedCircuits) alive.add(ci.id);
+        java.util.Iterator<java.util.Map.Entry<Integer, CircuitPreviewEntry>> it =
+                circuitPreviewCache.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<Integer, CircuitPreviewEntry> en = it.next();
+            if (!alive.contains(en.getKey())) {
+                circuitPreviewCachePixels -= (long) en.getValue().w * en.getValue().h;
+                it.remove();
+            }
+        }
+        return cachedCircuits;
+    }
+
+    private void renderCircuits(int layer, int cellScreenSize) {
+        List<CircuitInstance> insts = getCircuitsForRender();
+        if (insts.isEmpty()) return;
+        boolean[] signals = world.getSignalsArray();
+        double base = baseCellSize;
+        int worldSize = worldSizeCells;
+
+        for (CircuitInstance inst : insts) {
+            if (inst.layer != layer) continue;
+            inst.initGeometry();
+            int fw = inst.getWidth();
+            int fh = inst.getHeight();
+            double cellPx = cellScreenSize;
+            // Привязываем схему к той же целочисленной сетке, что и клетки
+            double sx1 = Math.round(camera.worldToScreenX(inst.x * base));
+            double sy1 = Math.round(camera.worldToScreenY(inst.y * base));
+            double sx2 = sx1 + fw * cellPx;
+            double sy2 = sy1 + fh * cellPx;
+
+            if (sx2 < -4 || sy2 < -4 || sx1 > canvas.getWidth() + 4 || sy1 > canvas.getHeight() + 4) continue;
+            boolean preview = Math.max(sx2 - sx1, sy2 - sy1) >= circuitPreviewMinPx;
+            boolean[] internal = (preview && circuitSignalsProvider != null)
+                    ? circuitSignalsProvider.apply(inst.id) : null;
+            WritableImage cachedPreview = null;
+            if (preview && internal != null && circuitSignalVersionProvider != null) {
+                int version = circuitSignalVersionProvider.apply(inst.id);
+                if (version >= 0) cachedPreview = getCachedCircuitPreview(inst, cellPx, internal, version);
+            }
+
+            CircuitRenderer.LitProvider lit = (ox, oy) -> {
+                int wx = inst.x + ox;
+                int wy = inst.y + oy;
+                if (wx < 0 || wy < 0 || wx >= worldSize || wy >= worldSize) return false;
+                return signals[world.getIdx(layer, wx, wy)];
+            };
+
+            if (cachedPreview != null) {
+                CircuitRenderer.renderWithCachedPreview(gc, inst.def, inst.rotation, inst.mirrored,
+                        sx1, sy1, cellPx, lit, circuitPreviewMinPx, true, cachedPreview);
+            } else {
+                CircuitRenderer.render(gc, inst.def, inst.rotation, inst.mirrored, sx1, sy1, cellPx,
+                        lit, internal, circuitPreviewMinPx, preview);
+            }
+        }
+    }
+
+    private WritableImage getCachedCircuitPreview(CircuitInstance inst, double cellPx,
+                                                  boolean[] internal, int version) {
+        int defW = inst.def.getBlockWidth();
+        int defH = inst.def.getBlockHeight();
+        if (defW < 3 || defH < 3) return null;
+        if (cellPx <= 0) return null;
+        // Квантуем размер превью по бакетам: при плавном зуме картинка не пересоздаётся на каждый пиксель
+        double qCell = quantizePreviewCell(cellPx);
+        double wantW = (defW - 2) * qCell;
+        double wantH = (defH - 2) * qCell;
+        if (wantW <= 1 || wantH <= 1) return null;
+        double maxDim = Math.max(wantW, wantH);
+        double scale = Math.min(1.0, PREVIEW_IMG_MAX_DIM / maxDim);
+        double area = wantW * wantH;
+        if (area > 0) scale = Math.min(scale, Math.sqrt(PREVIEW_IMG_MAX_PIXELS / area));
+        int imgW = Math.max(2, (int) Math.round(wantW * scale));
+        int imgH = Math.max(2, (int) Math.round(wantH * scale));
+
+        CircuitPreviewEntry e = circuitPreviewCache.get(inst.id);
+        if (e != null && e.def == inst.def && e.w == imgW && e.h == imgH
+                && e.rotation == inst.rotation && e.mirrored == inst.mirrored
+                && e.version == version) {
+            return e.image;
+        }
+        WritableImage img = CircuitRenderer.createInternalPreviewImage(inst.def, imgW, imgH, internal);
+        if (img == null) return null;
+        if (e != null) circuitPreviewCachePixels -= (long) e.w * e.h;
+        CircuitPreviewEntry ne = new CircuitPreviewEntry(inst.def, imgW, imgH,
+                inst.rotation, inst.mirrored, version, img);
+        circuitPreviewCache.put(inst.id, ne);
+        circuitPreviewCachePixels += (long) imgW * imgH;
+
+        while (circuitPreviewCache.size() > PREVIEW_CACHE_MAX_ENTRIES
+                || circuitPreviewCachePixels > PREVIEW_CACHE_MAX_TOTAL_PIXELS) {
+            java.util.Iterator<java.util.Map.Entry<Integer, CircuitPreviewEntry>> it =
+                    circuitPreviewCache.entrySet().iterator();
+            if (!it.hasNext()) break;
+            java.util.Map.Entry<Integer, CircuitPreviewEntry> eldest = it.next();
+            if (eldest.getKey() == inst.id && circuitPreviewCache.size() == 1) break;
+            circuitPreviewCachePixels -= (long) eldest.getValue().w * eldest.getValue().h;
+            it.remove();
+        }
+        return img;
+    }
+
+    private static double quantizePreviewCell(double cellPx) {
+        double q = 6.0;
+        if (cellPx <= q) return q;
+        while (q < cellPx && q < 256.0) q *= 1.25;
+        return q;
     }
 
     private void renderTextBlocks(int layer, int startX, int startY, int endX, int endY, int cellScreenSize) {
@@ -308,7 +633,7 @@ public class GridRenderer {
         // Максимальная длина текста (в клетках) среди всех текстовых блоков
         // на этом слое. Нужна, чтобы захватить блоки, которые находятся левее
         // startX, но чей текст «заезжает» в видимую область.
-        int maxTextCells = computeMaxTextCells(layer);
+        int maxTextCells = getMaxTextCells(layer);
 
         // Расширяем диапазон по X влево на maxTextCells, чтобы не пропустить
         // блоки, текст которых продолжается в видимую область.
@@ -330,7 +655,7 @@ public class GridRenderer {
                 if (text == null || text.isEmpty()) continue;
 
                 int len = text.length();
-                double cellScreenY = camera.worldToScreenY(y * baseCellSize);
+                double cellScreenY = Math.round(camera.worldToScreenY(y * baseCellSize));
 
                 for (int c = 0; c < len; c++) {
                     int cellX = x + c;
@@ -341,7 +666,7 @@ public class GridRenderer {
 
                     char ch = text.charAt(c);
 
-                    double cellScreenX = camera.worldToScreenX(cellX * baseCellSize);
+                    double cellScreenX = Math.round(camera.worldToScreenX(cellX * baseCellSize));
                     double centerX = cellScreenX + cellScreenSize * 0.5;
                     double centerY = cellScreenY + cellScreenSize * 0.52;
 
@@ -359,6 +684,20 @@ public class GridRenderer {
      * на указанном слое. Используется, чтобы расширить зону сканирования
      * и не пропустить блоки, чей текст «заезжает» в видимую область.
      */
+    private int getMaxTextCells(int layer) {
+        int rev = world.getBlocksRevision();
+        int layers = world.getLayers();
+        if (maxTextCellsCache == null || maxTextCellsCache.length != layers || maxTextCellsRevision != rev) {
+            maxTextCellsCache = new int[layers];
+            Arrays.fill(maxTextCellsCache, -1);
+            maxTextCellsRevision = rev;
+        }
+        if (layer >= 0 && layer < layers && maxTextCellsCache[layer] >= 0) return maxTextCellsCache[layer];
+        int v = computeMaxTextCells(layer);
+        if (layer >= 0 && layer < layers) maxTextCellsCache[layer] = v;
+        return v;
+    }
+
     private int computeMaxTextCells(int layer) {
         int layerOffset = layer * world.sizeSq;
         int max = 0;
@@ -409,6 +748,9 @@ public class GridRenderer {
                         pw.setArgb(px, py, color);
                     }
                 }
+            }
+            if (spriteArrayImageCache.size() >= SPRITE_ARRAY_CACHE_MAX) {
+                spriteArrayImageCache.clear();
             }
             spriteArrayImageCache.put(sprite, image);
         }

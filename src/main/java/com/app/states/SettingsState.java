@@ -5,43 +5,49 @@ import com.app.audio.AudioManager;
 import com.app.graphics.ColorConfig;
 import com.app.graphics.MenuBackgroundRenderer;
 import com.app.graphics.SpriteManager;
+import com.app.ui.UiKit;
+import javafx.animation.PauseTransition;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.canvas.Canvas;
-import javafx.scene.control.*;
+import javafx.scene.control.Button;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Slider;
+import javafx.scene.control.TextField;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.input.ScrollEvent;
-import javafx.scene.layout.*;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
-import javafx.scene.shape.Rectangle;
-import javafx.scene.text.Font;
-import javafx.scene.text.FontWeight;
-import javafx.scene.text.Text;
+import javafx.util.Duration;
 
+/**
+ * Настройки в стиле общей палитры: компактные карточки-секции,
+ * подпись + короткая подсказка слева, контрол справа.
+ */
 public class SettingsState implements State {
-    private BorderPane root;
+    private final BorderPane root;
     private State nextState;
 
-    private VBox centerPanel;
-    private VBox groupsContainer;
-
-    private ColorConfig colors;
+    private final ColorConfig colors;
     private Canvas backgroundCanvas;
 
     private final Config config;
 
-    private static final String FIELD_BASE_STYLE =
-            "-fx-font-family: 'Monospace';" +
-                    "-fx-font-size: 18px;" +
-                    "-fx-alignment: center;" +
-                    "-fx-background-radius: 5;" +
-                    "-fx-border-radius: 5;" +
-                    "-fx-border-width: 2;" +
-                    "-fx-padding: 4 6 4 6;";
-
-    private static final int FIELD_WIDTH = 140;
+    private static final int FIELD_WIDTH = 124;
+    private static final int GROUP_WIDTH = 700;
 
     private static final String[] RESOLUTIONS = {
             "1280x720",
@@ -52,8 +58,6 @@ public class SettingsState implements State {
             "3840x2160"
     };
 
-    private boolean suppressFieldListeners = false;
-
     public SettingsState() {
         this.config = Config.getInstance();
         this.colors = SpriteManager.getInstance().getColors();
@@ -61,30 +65,34 @@ public class SettingsState implements State {
         root = new BorderPane();
         root.setStyle("-fx-background-color: " + colors.getBackground() + ";");
 
-        centerPanel = new VBox(22);
-        centerPanel.setAlignment(Pos.TOP_CENTER);
-        centerPanel.setPadding(new Insets(28));
-        centerPanel.setMaxWidth(800);
+        VBox header = new VBox(5);
+        header.setAlignment(Pos.CENTER);
+        Label title = UiKit.label("SETTINGS", Color.web(colors.getGrid()), 32, true);
+        Label subtitle = UiKit.label("Changes save automatically   ·   RESTART applies on relaunch",
+                Color.web(colors.getGrid(), 0.58), 12.5, true);
+        header.getChildren().addAll(title, subtitle);
 
-        Text title = new Text("SETTINGS");
-        title.setFill(Color.web(colors.getGrid()));
-        title.setStyle("-fx-fill: " + colors.getGrid() + ";");
-        title.setFont(Font.font("Monospaced", FontWeight.BOLD, 32));
-
-        groupsContainer = new VBox(22);
+        VBox groupsContainer = new VBox(18);
         groupsContainer.setAlignment(Pos.TOP_CENTER);
+        groupsContainer.setPadding(new Insets(2, 14, 8, 14));
 
         ScrollPane scrollPane = new ScrollPane(groupsContainer);
         scrollPane.getStyleClass().add("map-scroll-pane");
         scrollPane.setFitToWidth(true);
-        scrollPane.setPrefWidth(720);
-        scrollPane.setPrefHeight(820);
+        scrollPane.setPrefWidth(744);
+        scrollPane.setMinWidth(744);
+        scrollPane.setMaxWidth(744);
+        scrollPane.setStyle("-fx-background: transparent; -fx-background-color: transparent;"
+                + "-fx-border-color: transparent;");
+        VBox.setVgrow(scrollPane, Priority.ALWAYS);
 
-        Button backBtn = new Button("← BACK");
-        backBtn.getStyleClass().add("button");
+        Button backBtn = UiKit.button("← BACK", colors, UiKit.ButtonKind.SECONDARY);
         backBtn.setOnAction(e -> backToMenu());
 
-        centerPanel.getChildren().addAll(title, scrollPane, backBtn);
+        VBox centerPanel = new VBox(14, header, scrollPane, backBtn);
+        centerPanel.setAlignment(Pos.TOP_CENTER);
+        centerPanel.setPadding(new Insets(22, 24, 20, 24));
+        centerPanel.setMaxWidth(820);
 
         backgroundCanvas = new Canvas();
         StackPane stack = new StackPane(backgroundCanvas, centerPanel);
@@ -94,233 +102,179 @@ public class SettingsState implements State {
         backgroundCanvas.heightProperty().addListener(o -> drawBackground());
         root.setCenter(stack);
 
-        buildGroups();
+        groupsContainer.getChildren().addAll(
+                buildGameplayGroup(),
+                buildVideoGroup(),
+                buildAudioGroup(),
+                buildAdvancedGroup()
+        );
     }
 
     private void drawBackground() {
-        if (backgroundCanvas != null) {
-            MenuBackgroundRenderer.draw(backgroundCanvas, colors);
-        }
+        if (backgroundCanvas != null) MenuBackgroundRenderer.draw(backgroundCanvas, colors);
     }
 
-    private void buildGroups() {
-        groupsContainer.getChildren().clear();
-        groupsContainer.getChildren().add(buildGameplayGroup());
-        groupsContainer.getChildren().add(buildVideoGroup());
-        groupsContainer.getChildren().add(buildAudioGroup());
-        groupsContainer.getChildren().add(buildMiscGroup());
-    }
+    // ============================================================
+    // Секции
+    // ============================================================
 
     private VBox buildGameplayGroup() {
         VBox rows = new VBox(0);
-        rows.setFillWidth(true);
-
-        rows.getChildren().add(intRow(
-                "Simulation speed",
-                String.valueOf(config.getSimulationSpeed()),
-                true, false,
-                config::setSimulationSpeed,
-                this::formatSpeed
-        ));
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(intRow(
-                "Undo depth",
-                String.valueOf(config.getUndoDepth()),
-                false, false,
-                config::setUndoDepth,
-                String::valueOf
-        ));
-
-        return group("🎮 GAMEPLAY", rows);
+        rows.getChildren().addAll(
+                intRow("Simulation speed", "Ticks per second · MAX or 0 (pause)",
+                        String.valueOf(config.getSimulationSpeed()), true, false,
+                        config::setSimulationSpeed, this::formatSpeed),
+                separator(),
+                intRow("Undo depth", "Edit steps kept for Ctrl+Z",
+                        String.valueOf(config.getUndoDepth()), false, false,
+                        config::setUndoDepth, String::valueOf)
+        );
+        return group("GAMEPLAY", rows);
     }
 
     private VBox buildVideoGroup() {
         VBox rows = new VBox(0);
-        rows.setFillWidth(true);
-
-        rows.getChildren().add(resolutionRow());
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(boolRow(
-                "Fullscreen",
-                config.isFullscreen(),
-                true,
-                config::setFullscreen
-        ));
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(intRow(
-                "Cell size min",
-                String.valueOf(config.getCellSizeMin()),
-                false, false,
-                v -> {
-                    if (v < 1) v = 1;
-                    if (v >= config.getCellSizeMax()) v = config.getCellSizeMax() - 1;
-                    config.setCellSizeMin(v);
-                },
-                String::valueOf
-        ));
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(intRow(
-                "Cell size max",
-                String.valueOf(config.getCellSizeMax()),
-                false, false,
-                v -> {
-                    if (v <= config.getCellSizeMin()) v = config.getCellSizeMin() + 1;
-                    if (v > 512) v = 512;
-                    config.setCellSizeMax(v);
-                },
-                String::valueOf
-        ));
-
-        return group("🖥️ VIDEO", rows);
+        rows.getChildren().addAll(
+                resolutionRow(),
+                separator(),
+                boolRow("Fullscreen", "Borderless fullscreen on next launch",
+                        config.isFullscreen(), true, config::setFullscreen),
+                separator(),
+                intRow("Cell size min", "Smallest zoom in the editor",
+                        String.valueOf(config.getCellSizeMin()), false, false,
+                        v -> {
+                            if (v < 1) v = 1;
+                            if (v >= config.getCellSizeMax()) v = config.getCellSizeMax() - 1;
+                            config.setCellSizeMin(v);
+                        }, String::valueOf),
+                separator(),
+                intRow("Cell size max", "Largest zoom in the editor",
+                        String.valueOf(config.getCellSizeMax()), false, false,
+                        v -> {
+                            if (v <= config.getCellSizeMin()) v = config.getCellSizeMin() + 1;
+                            if (v > 512) v = 512;
+                            config.setCellSizeMax(v);
+                        }, String::valueOf)
+        );
+        return group("VIDEO", rows);
     }
 
     private VBox buildAudioGroup() {
         VBox rows = new VBox(0);
-        rows.setFillWidth(true);
-
-        rows.getChildren().add(sliderRow(
-                "Master volume",
-                config.getMasterVolume(),
-                config::setMasterVolume
-        ));
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(sliderRow(
-                "UI volume",
-                config.getUiClickVolume(),
-                config::setUiClickVolume
-        ));
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(sliderRow(
-                "Editor volume",
-                config.getEditorVolume(),
-                config::setEditorVolume
-        ));
-        rows.getChildren().add(separator());
-
-        return group("🔊 AUDIO", rows);
+        rows.getChildren().addAll(
+                sliderRow("Master volume", "Overall game volume",
+                        config.getMasterVolume(), config::setMasterVolume),
+                separator(),
+                sliderRow("UI volume", "Buttons and menus",
+                        config.getUiClickVolume(), config::setUiClickVolume),
+                separator(),
+                sliderRow("Editor volume", "Placement and removal sounds",
+                        config.getEditorVolume(), config::setEditorVolume)
+        );
+        return group("AUDIO", rows);
     }
 
-    private VBox buildMiscGroup() {
+    private VBox buildAdvancedGroup() {
         VBox rows = new VBox(0);
-        rows.setFillWidth(true);
-
-        rows.getChildren().add(intRow(
-                "Debug sample every (ticks)",
-                String.valueOf(config.getDebugSampleEvery()),
-                false, false,
-                v -> {
-                    if (v < 1) v = 1;
-                    if (v > 1000) v = 1000;
-                    config.setDebugSampleEvery(v);
-                },
-                String::valueOf
-        ));
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(intRow(
-                "Debug avg window (samples)",
-                String.valueOf(config.getDebugAvgWindow()),
-                false, false,
-                v -> {
-                    if (v < 1) v = 1;
-                    if (v > 10000) v = 10000;
-                    config.setDebugAvgWindow(v);
-                },
-                String::valueOf
-        ));
-        rows.getChildren().add(separator());
-
-        rows.getChildren().add(intRow(
-                "Script run delay (sec)",
-                String.valueOf(config.getScriptRunDelay()),
-                false, false,
-                v -> {
-                    if (v < 0) v = 0;
-                    if (v > 3600) v = 3600;
-                    config.setScriptRunDelay(v);
-                },
-                String::valueOf
-        ));
-
-        return group("🔧 MISC", rows);
+        rows.getChildren().addAll(
+                intRow("Script run delay (sec)", "Pause before a script starts",
+                        String.valueOf(config.getScriptRunDelay()), false, false,
+                        v -> {
+                            if (v < 0) v = 0;
+                            if (v > 3600) v = 3600;
+                            config.setScriptRunDelay(v);
+                        }, String::valueOf),
+                separator(),
+                intRow("Debug sample every", "Ticks between debug samples",
+                        String.valueOf(config.getDebugSampleEvery()), false, false,
+                        v -> {
+                            if (v < 1) v = 1;
+                            if (v > 1000) v = 1000;
+                            config.setDebugSampleEvery(v);
+                        }, String::valueOf),
+                separator(),
+                intRow("Debug avg window", "Samples used for the average",
+                        String.valueOf(config.getDebugAvgWindow()), false, false,
+                        v -> {
+                            if (v < 1) v = 1;
+                            if (v > 10000) v = 10000;
+                            config.setDebugAvgWindow(v);
+                        }, String::valueOf)
+        );
+        return group("ADVANCED", rows);
     }
-
-
 
     private VBox group(String titleText, VBox rowsContainer) {
-        VBox group = new VBox(8);
+        Label title = UiKit.label(titleText, Color.web(colors.getGrid(), 0.62), 12.5, true);
+        title.setPadding(new Insets(0, 2, 0, 2));
+
+        rowsContainer.setFillWidth(true);
+        rowsContainer.setStyle("-fx-background-color: " + colors.getBackground() + ";"
+                + "-fx-border-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.55) + ";"
+                + "-fx-border-width: 1.5; -fx-border-radius: 8; -fx-background-radius: 8;");
+
+        VBox group = new VBox(8, title, rowsContainer);
         group.setAlignment(Pos.TOP_LEFT);
-        group.setFillWidth(true);
-
-        Text title = new Text(titleText);
-        title.setFill(Color.web(colors.getGrid()));
-        title.setStyle("-fx-fill: " + colors.getGrid() + ";");
-        title.setFont(Font.font("Monospaced", FontWeight.BOLD, 20));
-
-        rowsContainer.setStyle(
-                "-fx-background-color: " + colors.getBackground() + ";" +
-                        "-fx-border-color: " + colors.getGrid() + ";" +
-                        "-fx-border-width: 2;" +
-                        "-fx-border-radius: 10;" +
-                        "-fx-background-radius: 10;"
-        );
-
-        group.getChildren().addAll(title, rowsContainer);
-        group.setMaxWidth(700);
-        group.setPrefWidth(700);
+        group.setPrefWidth(GROUP_WIDTH);
+        group.setMaxWidth(GROUP_WIDTH);
         return group;
     }
 
-    private Rectangle separator() {
-        Rectangle sep = new Rectangle(700, 2);
-        sep.setFill(Color.web(colors.getGrid()));
+    private Region separator() {
+        Region sep = new Region();
+        sep.setPrefHeight(1);
+        sep.setMinHeight(1);
+        sep.setMaxHeight(1);
+        sep.setStyle("-fx-background-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.16) + ";");
+        VBox.setMargin(sep, new Insets(0, 14, 0, 14));
         return sep;
     }
 
-    private HBox rowBase(String labelText, javafx.scene.Node control, boolean restartRequired) {
+    private HBox rowBase(String labelText, String hintText, Node control, boolean restartRequired) {
+        Label label = UiKit.label(labelText, Color.web(colors.getGrid()), 15, true);
+
+        HBox titleRow = new HBox(9);
+        titleRow.setAlignment(Pos.CENTER_LEFT);
+        titleRow.getChildren().add(label);
+        if (restartRequired) {
+            Label marker = UiKit.label("RESTART", Color.web(colors.getPower()), 10, true);
+            marker.setStyle(UiKit.fontCss(10, true)
+                    + "-fx-text-fill: " + colors.getPower() + ";"
+                    + "-fx-border-color: " + UiKit.rgba(Color.web(colors.getPower()), 0.55) + ";"
+                    + "-fx-border-width: 1; -fx-border-radius: 3; -fx-background-radius: 3;"
+                    + "-fx-padding: 1 5 1 5;");
+            Tooltip.install(marker, new Tooltip("Applies after restart"));
+            titleRow.getChildren().add(marker);
+        }
+
+        VBox texts = new VBox(3, titleRow);
+        if (hintText != null && !hintText.isEmpty()) {
+            Label hint = UiKit.label(hintText, Color.web(colors.getGrid(), 0.58), 12, false);
+            hint.setWrapText(true);
+            texts.getChildren().add(hint);
+        }
+        HBox.setHgrow(texts, Priority.ALWAYS);
+        texts.setMaxWidth(Double.MAX_VALUE);
+
         HBox row = new HBox(12);
         row.setAlignment(Pos.CENTER_LEFT);
-        row.setPadding(new Insets(10, 14, 10, 14));
-        row.setStyle("-fx-background-color: " + colors.getBackground() + ";");
+        row.setPadding(new Insets(11, 16, 11, 16));
+        row.getChildren().add(texts);
 
-        Label label = new Label(labelText);
-        label.setFont(Font.font("Monospace", 14));
-        label.setStyle("-fx-text-fill: " + colors.getGrid() + ";");
-        HBox.setHgrow(label, Priority.ALWAYS);
-        label.setMaxWidth(Double.MAX_VALUE);
-
-        row.getChildren().add(label);
-
-        if (restartRequired) {
-            Text marker = new Text("⟳");
-            marker.setFill(Color.web(colors.getPower()));
-            marker.setFont(Font.font("Monospaced", FontWeight.BOLD, 18));
-            Tooltip.install(marker, new Tooltip("Requires restart"));
-            row.getChildren().add(marker);
-        }
-
-        if (control != null) {
-            row.getChildren().add(control);
-        }
+        if (control != null) row.getChildren().add(control);
         return row;
     }
+
+    // ============================================================
+    // Числовые поля
+    // ============================================================
 
     private interface IntConsumer { void accept(int v); }
     private interface IntFormatter { String format(int v); }
 
-    private HBox intRow(String labelText,
-                        String initial,
-                        boolean speedMode,
-                        boolean restartRequired,
-                        IntConsumer apply,
-                        IntFormatter formatter) {
-
+    private HBox intRow(String labelText, String hintText,
+                        String initial, boolean speedMode, boolean restartRequired,
+                        IntConsumer apply, IntFormatter formatter) {
         TextField field = createField(initial);
 
         Runnable commit = () -> {
@@ -329,13 +283,13 @@ public class SettingsState implements State {
             if (speedMode && (text.equals("MAX") || text.equals("-1"))) {
                 apply.accept(-1);
                 setFieldTextSilently(field, "MAX");
-                flashBorder(field, colors.getSignalOn(), colors.getGrid());
+                flashBorder(field, colors.getSignalOn());
                 return;
             }
             if (speedMode && (text.equals("PAUSE") || text.equals("PAUSED"))) {
                 apply.accept(0);
                 setFieldTextSilently(field, "0");
-                flashBorder(field, colors.getSignalOn(), colors.getGrid());
+                flashBorder(field, colors.getSignalOn());
                 return;
             }
 
@@ -343,10 +297,10 @@ public class SettingsState implements State {
                 int v = Integer.parseInt(text);
                 apply.accept(v);
                 setFieldTextSilently(field, formatter.format(v));
-                flashBorder(field, colors.getSignalOn(), colors.getGrid());
+                flashBorder(field, colors.getSignalOn());
             } catch (NumberFormatException e) {
                 setFieldTextSilently(field, formatter.format(parseCurrent(field)));
-                flashBorder(field, colors.getNot(), colors.getGrid());
+                flashBorder(field, colors.getNot());
             }
         };
 
@@ -355,7 +309,7 @@ public class SettingsState implements State {
             if (was && !is) commit.run();
         });
 
-        return rowBase(labelText, field, restartRequired);
+        return rowBase(labelText, hintText, field, restartRequired);
     }
 
     private int parseCurrent(TextField field) {
@@ -366,16 +320,73 @@ public class SettingsState implements State {
         }
     }
 
+    private TextField createField(String initial) {
+        TextField field = new TextField(initial);
+        field.setPrefWidth(FIELD_WIDTH);
+        field.setMinWidth(FIELD_WIDTH);
+        field.setMaxWidth(FIELD_WIDTH);
+        field.setAlignment(Pos.CENTER);
+        field.setStyle(fieldStyle(false));
+        field.setFocusTraversable(true);
+
+        field.focusedProperty().addListener((obs, was, is) -> field.setStyle(fieldStyle(is)));
+        field.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ESCAPE) {
+                field.getParent().requestFocus();
+                e.consume();
+            }
+        });
+        return field;
+    }
+
+    private String fieldStyle(boolean focused) {
+        return fieldStyle(focused ? colors.getSignalOn()
+                : UiKit.rgba(Color.web(colors.getGrid()), 0.45));
+    }
+
+    private String fieldStyle(String border) {
+        return "-fx-font-family: 'Monospaced'; -fx-font-size: 14px; -fx-font-weight: bold;"
+                + "-fx-alignment: center;"
+                + "-fx-background-color: " + colors.getBackground() + ";"
+                + "-fx-text-fill: " + colors.getGrid() + ";"
+                + "-fx-control-inner-background: " + colors.getBackground() + ";"
+                + "-fx-highlight-fill: " + colors.getSignalOn() + ";"
+                + "-fx-highlight-text-fill: " + colors.getBackground() + ";"
+                + "-fx-border-color: " + border + "; -fx-border-width: 2; -fx-border-radius: 4;"
+                + "-fx-background-radius: 4; -fx-padding: 5 8 5 8;"
+                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;";
+    }
+
+    private void setFieldTextSilently(TextField field, String text) {
+        field.setText(text);
+    }
+
+    private void flashBorder(TextField field, String flashColor) {
+        field.setStyle(fieldStyle(flashColor));
+        PauseTransition pt = new PauseTransition(Duration.millis(280));
+        pt.setOnFinished(e -> field.setStyle(fieldStyle(field.isFocused())));
+        pt.play();
+    }
+
+    private String formatSpeed(int v) {
+        if (v == -1) return "MAX";
+        return String.valueOf(v);
+    }
+
+    // ============================================================
+    // Выпадающий список
+    // ============================================================
+
     private HBox resolutionRow() {
         ComboBox<String> combo = new ComboBox<>();
         combo.getItems().addAll(RESOLUTIONS);
-        combo.setPrefWidth(180);
-        combo.setMaxWidth(180);
+        combo.setPrefWidth(164);
+        combo.setMinWidth(164);
+        combo.setMaxWidth(164);
+        combo.setVisibleRowCount(6);
 
         String current = config.getWindowWidth() + "x" + config.getWindowHeight();
-        if (!combo.getItems().contains(current)) {
-            combo.getItems().add(0, current);
-        }
+        if (!combo.getItems().contains(current)) combo.getItems().add(0, current);
         combo.setValue(current);
         styleCombo(combo);
 
@@ -385,29 +396,23 @@ public class SettingsState implements State {
             String[] parts = sel.split("x");
             if (parts.length == 2) {
                 try {
-                    int w = Integer.parseInt(parts[0].trim());
-                    int h = Integer.parseInt(parts[1].trim());
-                    config.setWindowWidth(w);
-                    config.setWindowHeight(h);
+                    config.setWindowWidth(Integer.parseInt(parts[0].trim()));
+                    config.setWindowHeight(Integer.parseInt(parts[1].trim()));
                 } catch (NumberFormatException ignored) {}
             }
         });
 
-        return rowBase("Startup resolution", combo, true);
+        return rowBase("Startup resolution", "Window size on next launch", combo, true);
     }
 
     private void styleCombo(ComboBox<String> combo) {
-        combo.setStyle(
-                "-fx-font-family: 'Monospace';" +
-                        "-fx-font-size: 18px;" +
-                        "-fx-background-color: " + colors.getBackground() + ";" +
-                        "-fx-text-fill: " + colors.getArrow() + ";" +
-                        "-fx-background-radius: 5;" +
-                        "-fx-border-radius: 5;" +
-                        "-fx-border-width: 2;" +
-                        "-fx-border-color: " + colors.getGrid() + ";" +
-                        "-fx-padding: 0;"
-        );
+        combo.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 14px; -fx-font-weight: bold;"
+                + "-fx-background-color: " + colors.getBackground() + ";"
+                + "-fx-text-fill: " + colors.getGrid() + ";"
+                + "-fx-border-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.45) + ";"
+                + "-fx-border-width: 2; -fx-border-radius: 4; -fx-background-radius: 4;"
+                + "-fx-padding: 0;"
+                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
 
         combo.setCellFactory(list -> new ListCell<>() {
             @Override
@@ -418,12 +423,9 @@ public class SettingsState implements State {
                     setStyle("");
                 } else {
                     setText(item);
-                    setStyle(
-                            "-fx-font-family: 'Monospace';" +
-                                    "-fx-font-size: 18px;" +
-                                    "-fx-text-fill: " + colors.getArrow() + ";" +
-                                    "-fx-background-color: " + colors.getBackground() + ";"
-                    );
+                    setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 14px; -fx-font-weight: bold;"
+                            + "-fx-text-fill: " + colors.getGrid() + ";"
+                            + "-fx-background-color: " + colors.getBackground() + ";");
                 }
             }
         });
@@ -436,126 +438,111 @@ public class SettingsState implements State {
                     setText(null);
                 } else {
                     setText(item);
-                    setStyle(
-                            "-fx-font-family: 'Monospace';" +
-                                    "-fx-font-size: 18px;" +
-                                    "-fx-text-fill: " + colors.getArrow() + ";" +
-                                    "-fx-background-color: " + colors.getBackground() + ";"
-                    );
+                    setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 14px; -fx-font-weight: bold;"
+                            + "-fx-text-fill: " + colors.getGrid() + ";"
+                            + "-fx-background-color: " + colors.getBackground() + ";");
                 }
             }
         });
 
-        javafx.application.Platform.runLater(() -> {
-            javafx.scene.Node listView = combo.lookup(".list-view");
+        Platform.runLater(() -> {
+            Node listView = combo.lookup(".list-view");
             if (listView != null) {
-                listView.setStyle(
-                        "-fx-background-color: " + colors.getBackground() + ";" +
-                                "-fx-border-color: " + colors.getGrid() + ";" +
-                                "-fx-border-width: 1;"
-                );
+                listView.setStyle("-fx-background-color: " + colors.getBackground() + ";"
+                        + "-fx-border-color: " + colors.getGrid() + "; -fx-border-width: 1;");
             }
-            javafx.scene.Node arrow = combo.lookup(".arrow");
-            if (arrow != null) {
-                arrow.setStyle("-fx-background-color: " + colors.getGrid() + ";");
-            }
+            Node arrow = combo.lookup(".arrow");
+            if (arrow != null) arrow.setStyle("-fx-background-color: " + colors.getGrid() + ";");
         });
     }
 
+    // ============================================================
+    // Переключатель ON / OFF
+    // ============================================================
+
     private interface BoolConsumer { void accept(boolean v); }
 
-    private HBox boolRow(String labelText, boolean initial,
+    private HBox boolRow(String labelText, String hintText, boolean initial,
                          boolean restartRequired, BoolConsumer apply) {
         Button toggle = new Button(initial ? "ON" : "OFF");
-        styleToggle(toggle, initial, false);
+        styleToggle(toggle, initial, false, false);
 
         toggle.setOnAction(e -> {
             boolean newVal = !"ON".equals(toggle.getText());
             apply.accept(newVal);
             toggle.setText(newVal ? "ON" : "OFF");
-            styleToggle(toggle, newVal, false);
+            styleToggle(toggle, newVal, false, false);
         });
+        toggle.setOnMouseEntered(e -> styleToggle(toggle, isOn(toggle), false, true));
+        toggle.setOnMouseExited(e -> styleToggle(toggle, isOn(toggle), false, false));
 
-        toggle.setOnMouseEntered(e -> {
-            if (!toggle.isPressed()) styleToggle(toggle, isOn(toggle), false, true);
-        });
-        toggle.setOnMouseExited(e -> styleToggle(toggle, isOn(toggle), false));
-
-        toggle.setOnMousePressed(e -> styleToggle(toggle, isOn(toggle), true));
-        toggle.setOnMouseReleased(e -> {
-            if (toggle.isHover()) styleToggle(toggle, isOn(toggle), false, true);
-            else styleToggle(toggle, isOn(toggle), false);
-        });
-
-        return rowBase(labelText, toggle, restartRequired);
+        return rowBase(labelText, hintText, toggle, restartRequired);
     }
 
-    private boolean isOn(Button toggle) {
-        return "ON".equals(toggle.getText());
-    }
-
-    private void styleToggle(Button toggle, boolean on, boolean pressed) {
-        styleToggle(toggle, on, pressed, false);
-    }
+    private boolean isOn(Button toggle) { return "ON".equals(toggle.getText()); }
 
     private void styleToggle(Button toggle, boolean on, boolean pressed, boolean hover) {
         String bg;
         String fg;
-
+        String border;
         if (pressed) {
             bg = colors.getPower();
             fg = colors.getBackground();
+            border = colors.getPower();
         } else if (hover) {
-            bg = colors.getSignalOn();
-            fg = colors.getBackground();
+            bg = on ? colors.getSignalOn() : colors.getBackground();
+            fg = on ? colors.getBackground() : colors.getGrid();
+            border = on ? colors.getSignalOn() : colors.getGrid();
         } else if (on) {
             bg = colors.getSignalOn();
             fg = colors.getBackground();
+            border = colors.getSignalOn();
         } else {
             bg = colors.getBackground();
-            fg = colors.getGrid();
+            fg = UiKit.rgba(Color.web(colors.getGrid()), 0.65);
+            border = UiKit.rgba(Color.web(colors.getGrid()), 0.5);
         }
-
-        toggle.setStyle(
-                "-fx-font-family: 'Monospace';" +
-                        "-fx-font-size: 24px;" +
-                        "-fx-font-weight: bold;" +
-                        "-fx-background-color: " + bg + ";" +
-                        "-fx-text-fill: " + fg + ";" +
-                        "-fx-background-radius: 5;" +
-                        "-fx-border-radius: 5;" +
-                        "-fx-border-width: 2;" +
-                        "-fx-border-color: " + colors.getGrid() + ";" +
-                        "-fx-padding: 3 15 3 15;" +
-                        "-fx-min-width: 100;" +
-                        "-fx-min-height: 42;"
-        );
+        toggle.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 13px; -fx-font-weight: bold;"
+                + "-fx-background-color: " + bg + ";"
+                + "-fx-text-fill: " + fg + ";"
+                + "-fx-background-radius: 4; -fx-border-radius: 4;"
+                + "-fx-border-width: 2; -fx-border-color: " + border + ";"
+                + "-fx-padding: 5 16 5 16; -fx-min-width: 82; -fx-pref-height: 32;"
+                + "-fx-cursor: hand; -fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
     }
 
-    private HBox sliderRow(String labelText, int initial, IntConsumer apply) {
+    // ============================================================
+    // Слайдер + поле значения
+    // ============================================================
+
+    private HBox sliderRow(String labelText, String hintText, int initial, IntConsumer apply) {
         Slider slider = new Slider(0, 100, initial);
-        slider.setPrefWidth(240);
+        slider.setPrefWidth(190);
+        slider.setMinWidth(190);
+        slider.setMaxWidth(190);
         slider.setBlockIncrement(5);
         slider.setMajorTickUnit(25);
         slider.setMinorTickCount(4);
-        slider.setShowTickMarks(true);
+        slider.setShowTickMarks(false);
         slider.setShowTickLabels(false);
-        styleSlider(slider);
+
+        TextField field = createField(String.valueOf(initial));
+        field.setPrefWidth(64);
+        field.setMinWidth(64);
+        field.setMaxWidth(64);
 
         Region fill = new Region();
-        fill.setStyle(
-                "-fx-background-color: " + colors.getSignalOn() + ";" +
-                        "-fx-background-radius: 2;"
-        );
         fill.setMouseTransparent(true);
         fill.setPrefHeight(4);
         fill.setMaxHeight(4);
         fill.setMinHeight(4);
+        fill.setStyle("-fx-background-color: " + colors.getSignalOn() + "; -fx-background-radius: 2;");
 
-        StackPane sliderStack = new StackPane(fill, slider);
+        StackPane sliderStack = new StackPane(slider, fill);
         sliderStack.setAlignment(Pos.CENTER_LEFT);
-        sliderStack.setPrefWidth(240);
-        sliderStack.setMaxWidth(240);
+        sliderStack.setPrefWidth(190);
+        sliderStack.setMinWidth(190);
+        sliderStack.setMaxWidth(190);
 
         Runnable updateFill = () -> {
             double w = slider.getWidth();
@@ -563,18 +550,13 @@ public class SettingsState implements State {
             double frac = (slider.getValue() - slider.getMin()) / (slider.getMax() - slider.getMin());
             double thumbW = 16.0;
             double usable = Math.max(0, w - thumbW);
-            double fillW = thumbW / 2 + frac * usable;
+            double fillW = Math.max(0, thumbW / 2 + frac * usable);
             fill.setPrefWidth(fillW);
             fill.setMaxWidth(fillW);
             fill.setMinWidth(fillW);
         };
         slider.valueProperty().addListener((o, ov, nv) -> updateFill.run());
         slider.widthProperty().addListener((o, ov, nv) -> updateFill.run());
-        javafx.application.Platform.runLater(updateFill);
-
-        TextField field = createField(String.valueOf(initial));
-        field.setPrefWidth(70);
-        field.setMaxWidth(70);
 
         final boolean[] suppress = {false};
 
@@ -598,13 +580,13 @@ public class SettingsState implements State {
                 slider.setValue(v);
                 setFieldTextSilently(field, String.valueOf(v));
                 suppress[0] = false;
-                flashBorder(field, colors.getSignalOn(), colors.getGrid());
+                flashBorder(field, colors.getSignalOn());
                 AudioManager.getInstance().refreshVolumes();
             } catch (NumberFormatException e) {
                 suppress[0] = true;
                 setFieldTextSilently(field, String.valueOf((int) slider.getValue()));
                 suppress[0] = false;
-                flashBorder(field, colors.getNot(), colors.getGrid());
+                flashBorder(field, colors.getNot());
             }
         };
 
@@ -613,82 +595,31 @@ public class SettingsState implements State {
             if (was && !is) commitField.run();
         });
 
+        styleSlider(slider);
+        Platform.runLater(() -> {
+            styleSlider(slider);
+            updateFill.run();
+        });
+
         HBox control = new HBox(10, sliderStack, field);
         control.setAlignment(Pos.CENTER_RIGHT);
-
-        return rowBase(labelText, control, false);
+        return rowBase(labelText, hintText, control, false);
     }
 
     private void styleSlider(Slider slider) {
-        slider.setStyle("-fx-control-inner-background: " + colors.getBackground() + ";");
-
-        slider.applyCss();
-        slider.layout();
-
-        javafx.scene.Node track = slider.lookup(".track");
+        Node track = slider.lookup(".track");
         if (track != null) {
-            track.setStyle(
-                    "-fx-background-color: " + colors.getGrid() + ";" +
-                            "-fx-background-radius: 2;"
-            );
+            track.setStyle("-fx-background-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.28) + ";"
+                    + "-fx-background-radius: 2; -fx-pref-height: 4; -fx-min-height: 4; -fx-max-height: 4;");
         }
-        javafx.scene.Node thumb = slider.lookup(".thumb");
+        Node thumb = slider.lookup(".thumb");
         if (thumb != null) {
-            thumb.setStyle("-fx-background-color: " + colors.getPower() + ";");
+            thumb.setStyle("-fx-background-color: " + colors.getSignalOn() + ";"
+                    + "-fx-background-radius: 50%; -fx-padding: 7;");
         }
     }
 
-    private TextField createField(String initial) {
-        TextField field = new TextField(initial);
-        field.setPrefWidth(FIELD_WIDTH);
-        field.setMaxWidth(FIELD_WIDTH);
-        field.setStyle(fieldStyle(colors.getSignalOn()));
-        field.setFocusTraversable(true);
-
-        field.focusedProperty().addListener((obs, was, is) -> {
-            if (is) {
-                field.setStyle(fieldStyle(colors.getPower()));
-            } else {
-                field.setStyle(fieldStyle(colors.getSignalOn()));
-            }
-        });
-
-        field.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.ESCAPE) {
-                field.getParent().requestFocus();
-                e.consume();
-            }
-        });
-
-        return field;
-    }
-
-    private String fieldStyle(String borderColor) {
-        return FIELD_BASE_STYLE +
-                "-fx-background-color: " + colors.getBackground() + ";" +
-                "-fx-text-fill: " + colors.getArrow() + ";" +
-                "-fx-control-inner-background: " + colors.getBackground() + ";" +
-                "-fx-border-color: " + borderColor + ";";
-    }
-
-    private void setFieldTextSilently(TextField field, String text) {
-        suppressFieldListeners = true;
-        field.setText(text);
-        suppressFieldListeners = false;
-    }
-
-    private void flashBorder(TextField field, String flashColor, String baseColor) {
-        field.setStyle(fieldStyle(flashColor));
-        javafx.animation.PauseTransition pt =
-                new javafx.animation.PauseTransition(javafx.util.Duration.millis(250));
-        pt.setOnFinished(e -> field.setStyle(fieldStyle(baseColor)));
-        pt.play();
-    }
-
-    private String formatSpeed(int v) {
-        if (v == -1) return "MAX";
-        return String.valueOf(v);
-    }
+    // ============================================================
 
     private void backToMenu() {
         config.save();
@@ -715,36 +646,19 @@ public class SettingsState implements State {
 
     @Override
     public void handleKeyPressed(KeyEvent event) {
-        if (event.getCode() == KeyCode.ESCAPE) {
-            backToMenu();
-        }
+        if (event.getCode() == KeyCode.ESCAPE) backToMenu();
     }
 
-    @Override
-    public void handleKeyReleased(KeyEvent event) {}
+    @Override public void handleKeyReleased(KeyEvent event) {}
+    @Override public void handleMousePressed(MouseEvent event) {}
+    @Override public void handleMouseReleased(MouseEvent event) {}
+    @Override public void handleMouseDragged(MouseEvent event) {}
+    @Override public void handleMouseMoved(MouseEvent event) {}
+    @Override public void handleScroll(ScrollEvent event) {}
 
     @Override
-    public void handleMousePressed(MouseEvent event) {}
+    public State getNextState() { return nextState; }
 
     @Override
-    public void handleMouseReleased(MouseEvent event) {}
-
-    @Override
-    public void handleMouseDragged(MouseEvent event) {}
-
-    @Override
-    public void handleMouseMoved(MouseEvent event) {}
-
-    @Override
-    public void handleScroll(ScrollEvent event) {}
-
-    @Override
-    public State getNextState() {
-        return nextState;
-    }
-
-    @Override
-    public BorderPane getRoot() {
-        return root;
-    }
+    public BorderPane getRoot() { return root; }
 }

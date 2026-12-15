@@ -215,9 +215,7 @@ public class MenuState implements State {
                         nameBox.setStyle(mapNameBoxStyle(false, true));
                         beginInlineRename(nameLabel, mapName, nameBox);
                     }),
-                    new ContextMenuPopup.Item("DELETE", () -> {
-                        if (confirmDeleteMap(mapName)) deleteMap(mapName);
-                    })
+                    ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteMap(mapName))
             );
 
             ContextMenuPopup.show(owner, e.getScreenX(), e.getScreenY(), items,
@@ -296,26 +294,6 @@ public class MenuState implements State {
                 "-fx-border-width: 2;" +
                 "-fx-border-radius: 6;" +
                 "-fx-background-radius: 6;";
-    }
-
-    private boolean confirmDeleteMap(String name) {
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        alert.initModality(Modality.APPLICATION_MODAL);
-        if (root.getScene() != null && root.getScene().getWindow() instanceof Stage) {
-            alert.initOwner((Stage) root.getScene().getWindow());
-        }
-        alert.setTitle("Delete map");
-        alert.setHeaderText("Delete \"" + name + "\"?");
-        alert.setContentText("This action cannot be undone.");
-
-        alert.getDialogPane().setStyle("-fx-background-color: " + colors.getBackground() + ";");
-        if (alert.getDialogPane().lookup(".header-panel") != null) {
-            alert.getDialogPane().lookup(".header-panel")
-                    .setStyle("-fx-background-color: " + colors.getArrow() + ";");
-        }
-        AudioManager.installButtonSound(alert.getDialogPane().getScene());
-
-        return alert.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK;
     }
 
     private String cardStyle(boolean hover) {

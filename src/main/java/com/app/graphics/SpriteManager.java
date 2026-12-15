@@ -79,7 +79,7 @@ public class SpriteManager {
         if (original == null) return fallbackSprite;
 
         int[] rotated = rotateSprite(original, targetSize, direction);
-        if (rotatedCache.size() >= 256) {
+        if (rotatedCache.size() >= 1024) {
             rotatedCache.clear();
         }
         rotatedCache.put(key, rotated);

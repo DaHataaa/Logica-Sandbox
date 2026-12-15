@@ -40,10 +40,22 @@ public class UndoManager {
         }
     }
 
+    /** Изменение экземпляра схемы: added=true — экземпляр добавлен, false — удалён. */
+    public static final class CircuitDelta {
+        final com.app.circuit.CircuitInstance instance;
+        final boolean added;
+
+        CircuitDelta(com.app.circuit.CircuitInstance instance, boolean added) {
+            this.instance = instance;
+            this.added = added;
+        }
+    }
+
     /** Один шаг = набор дельт. */
     public static final class Step {
         final String label;
         final List<CellDelta> deltas = new ArrayList<>();
+        final List<CircuitDelta> circuitDeltas = new ArrayList<>();
 
         Step(String label) { this.label = label; }
     }
@@ -93,13 +105,25 @@ public class UndoManager {
                 layer, x, y, oldBlock, newBlock, oldSignal, newSignal));
     }
 
+    /** Записывает добавление экземпляра схемы в текущий шаг. */
+    public void recordCircuitAdd(com.app.circuit.CircuitInstance inst) {
+        if (currentStep == null || inst == null) return;
+        currentStep.circuitDeltas.add(new CircuitDelta(inst, true));
+    }
+
+    /** Записывает удаление экземпляра схемы в текущий шаг (для отката нужен сам экземпляр). */
+    public void recordCircuitRemove(com.app.circuit.CircuitInstance inst) {
+        if (currentStep == null || inst == null) return;
+        currentStep.circuitDeltas.add(new CircuitDelta(inst, false));
+    }
+
     /** Закрывает шаг и кладёт его в undo-стек. Пустой шаг отбрасывается. */
     public void commitStep() {
         if (currentStep == null) return;
         Step s = currentStep;
         currentStep = null;
 
-        if (s.deltas.isEmpty()) return;
+        if (s.deltas.isEmpty() && s.circuitDeltas.isEmpty()) return;
 
         undoStack.push(s);
         while (undoStack.size() > maxDepth) {
@@ -129,7 +153,12 @@ public class UndoManager {
         if (undoStack.isEmpty()) return false;
         Step step = undoStack.pop();
 
-        // применяем дельты в обратном порядке
+        // Сначала откатываем схемы (освобождают/занимают клетки), затем блоки.
+        for (int i = step.circuitDeltas.size() - 1; i >= 0; i--) {
+            CircuitDelta d = step.circuitDeltas.get(i);
+            if (d.added) world.unregisterCircuit(d.instance.id);
+            else world.registerCircuit(d.instance);
+        }
         for (int i = step.deltas.size() - 1; i >= 0; i--) {
             CellDelta d = step.deltas.get(i);
             applyBlock(d.layer, d.x, d.y, d.oldBlock, d.oldSignal);
@@ -142,6 +171,10 @@ public class UndoManager {
         if (redoStack.isEmpty()) return false;
         Step step = redoStack.pop();
 
+        for (CircuitDelta d : step.circuitDeltas) {
+            if (d.added) world.registerCircuit(d.instance);
+            else world.unregisterCircuit(d.instance.id);
+        }
         for (CellDelta d : step.deltas) {
             applyBlock(d.layer, d.x, d.y, d.newBlock, d.newSignal);
         }

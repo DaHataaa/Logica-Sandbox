@@ -65,8 +65,13 @@ public class Main extends Application {
         primaryStage.setScene(scene);
         primaryStage.setTitle("Logica-Sandbox");
         primaryStage.setOnCloseRequest(e -> {
-            Config.getInstance().save();
-            System.exit(0);
+            try {
+                Config.getInstance().save();
+            } finally {
+                if (masterState != null) masterState.shutdown();
+                javafx.application.Platform.exit();
+                System.exit(0);
+            }
         });
         primaryStage.show();
     }

@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -79,6 +80,9 @@ public class Config {
     @SerializedName("debug_avg_window")
     private int debugAvgWindow = 100;
 
+    @SerializedName("circuit_preview_min_px")
+    private int circuitPreviewMinPx = 384;
+
 
     private Config() {}
 
@@ -132,22 +136,25 @@ public class Config {
     public void load() {
         File file = getDataDir().resolve("config.json").toFile();
         if (file.exists()) {
-            try (FileReader reader = new FileReader(file)) {
+            try (FileReader reader = new FileReader(file, StandardCharsets.UTF_8)) {
                 Config loaded = GSON.fromJson(reader, Config.class);
                 if (loaded != null) {
                     this.windowWidth = loaded.windowWidth;
                     this.windowHeight = loaded.windowHeight;
                     this.fullscreen = loaded.fullscreen;
                     this.simulationSpeed = loaded.simulationSpeed;
-                    this.availableSpeeds = loaded.availableSpeeds;
-                    this.undoDepth = loaded.undoDepth;
+                    if (loaded.availableSpeeds != null && loaded.availableSpeeds.length > 0) {
+                        this.availableSpeeds = loaded.availableSpeeds;
+                    }
+                    this.undoDepth = Math.max(1, loaded.undoDepth);
                     this.cellSizeMin = loaded.cellSizeMin;
                     this.cellSizeMax = loaded.cellSizeMax;
                     this.defaultCellSize = loaded.defaultCellSize;
                     this.scriptRunDelay = (loaded.scriptRunDelay < 0) ? 0 : loaded.scriptRunDelay;
                     this.worldSize = loaded.worldSize;
-                    this.layers = loaded.layers;
-                    this.currentTexturepack = loaded.currentTexturepack;
+                    this.layers = Math.max(1, loaded.layers);
+                    this.currentTexturepack = (loaded.currentTexturepack == null || loaded.currentTexturepack.isEmpty())
+                            ? "Classic" : loaded.currentTexturepack;
 
                     this.masterVolume = loaded.masterVolume;
                     this.uiClickVolume = loaded.uiClickVolume;
@@ -156,6 +163,8 @@ public class Config {
                     this.debugOverlay = loaded.debugOverlay;
                     this.debugSampleEvery = (loaded.debugSampleEvery < 1) ? 10 : loaded.debugSampleEvery;
                     this.debugAvgWindow   = (loaded.debugAvgWindow   < 1) ? 100 : loaded.debugAvgWindow;
+
+                    this.circuitPreviewMinPx = (loaded.circuitPreviewMinPx < 64) ? 384 : loaded.circuitPreviewMinPx;
                 }
             } catch (IOException e) {
                 System.err.println("Failed to load config, using defaults: " + e.getMessage());
@@ -170,7 +179,7 @@ public class Config {
         try {
             File file = getDataDir().resolve("config.json").toFile();
             file.getParentFile().mkdirs();
-            try (FileWriter writer = new FileWriter(file)) {
+            try (FileWriter writer = new FileWriter(file, StandardCharsets.UTF_8)) {
                 GSON.toJson(this, writer);
             }
         } catch (IOException e) {
@@ -199,6 +208,13 @@ public class Config {
     public boolean isDebugOverlay() { return debugOverlay; }
     public int getDebugSampleEvery() { return debugSampleEvery; }
     public int getDebugAvgWindow() { return debugAvgWindow; }
+
+    public int getCircuitPreviewMinPx() { return circuitPreviewMinPx; }
+
+    public void setCircuitPreviewMinPx(int v) {
+        if (v < 64) v = 64;
+        this.circuitPreviewMinPx = v;
+    }
 
     public void setCurrentTexturepack(String currentTexturepack) { this.currentTexturepack = currentTexturepack; }
     public void setSimulationSpeed(int simulationSpeed) { this.simulationSpeed = simulationSpeed; }
