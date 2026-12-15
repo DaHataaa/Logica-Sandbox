@@ -39,6 +39,10 @@ build/
 
 ### Native / runtime ###
 data/native/
+data/sfx/generated/
 native/_pydeps/
+native/build/
+__pycache__/
+*.pyc
 hs_err_pid*.log
 replay_pid*.log
