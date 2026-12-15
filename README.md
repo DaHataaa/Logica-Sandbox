@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#запуск)
 [![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)](LICENSE)
 
-<img src="docs/demo.gif" alt="Logica-Sandbox — живое распространение сигнала" width="900">
+<img src="docs/demo.gif" alt="Logica-Sandbox — редактор и живой сигнал" width="900">
 
 </div>
 
@@ -28,11 +28,6 @@
 
 Никаких абстрактных диаграмм и симуляторов «на бумаге» — всё происходит в реальном времени,
 в редакторе, который приятно крутить мышкой.
-
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/a630d361-a606-46b8-9546-9f39ff16143d" alt="Редактор Logica-Sandbox" width="440">
-  <img src="https://github.com/user-attachments/assets/c2eca9d2-c4d6-4a4b-8831-e20a346c3631" alt="Библиотека интегральных схем" width="440">
-</p>
 
 ## Возможности
 
@@ -318,8 +313,10 @@ native/
 └─ README.md                  заметки по сборке и подключению
 ```
 
-DLL из `native/windows-x64/` автоматически попадает в `src/main/resources/native/windows-x64/logiccore.dll`,
-а оттуда — в jar как `/native/windows-x64/logiccore.dll`.
+`native\build.ps1` собирает DLL в `native\windows-x64\logiccore.dll` и копирует её в
+`src/main/resources/native/windows-x64/logiccore.dll`, а оттуда она попадает в jar как
+`/native/windows-x64/logiccore.dll`. Готовая DLL уже лежит в репозитории, так что для обычной сборки
+через Maven пересобирать ядро не нужно.
 
 </details>
 
@@ -352,8 +349,7 @@ powershell -ExecutionPolicy Bypass -File native\build.ps1 -Cpu baseline
 ```
 
 Нужен JDK с `include/jni.h` (`-JdkHome` в `build.ps1`). Zig ищется в
-`native\_pydeps\ziglang\zig.exe`, затем в соседнем `Logica-Sandbox-Native\_pydeps\ziglang\zig.exe`,
-затем в `PATH`. Поставить портативный Zig в проект:
+`native\_pydeps\ziglang\zig.exe`, затем в `PATH`. Поставить портативный Zig в проект:
 
 ```powershell
 python -m pip install --target native\_pydeps ziglang
