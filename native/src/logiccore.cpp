@@ -102,6 +102,38 @@ struct CircuitRT {
     };
     std::vector<Port> ports;
 
+    bool fastActive = false;
+    int fastInputs = 0;
+    int fastWords = 0;
+    uint64_t fastInputMask = 0;
+    std::vector<uint64_t> fastTable;
+
+    void setFast(int inputs, int words, const int64_t* table) {
+        if (inputs < 0 || words <= 0 || !table) {
+            bool was = fastActive;
+            fastActive = false;
+            fastInputs = 0;
+            fastWords = 0;
+            fastInputMask = 0;
+            if (was) signalVersion.fetch_add(1, std::memory_order_relaxed);
+            fastTable.clear();
+            return;
+        }
+        size_t rows = size_t(1) << (unsigned) inputs;
+        size_t total = rows * (size_t) words;
+        bool changed = !fastActive || fastInputs != inputs || fastWords != words || fastTable.size() != total ||
+                       (total > 0 && std::memcmp(fastTable.data(), table, total * sizeof(int64_t)) != 0);
+        if (changed) {
+            fastTable.resize(total);
+            if (total > 0) std::memcpy(fastTable.data(), table, total * sizeof(int64_t));
+            fastActive = true;
+            fastInputs = inputs;
+            fastWords = words;
+            fastInputMask = 0;
+            signalVersion.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
     void init(int id_, int w_, int h_, int layers_, const int32_t* codes,
               const int32_t* portData, int portCount) {
         id = id_;
@@ -175,6 +207,11 @@ struct CircuitRT {
             p.lastOut = 0;
         }
         signalVersion.store(0, std::memory_order_relaxed);
+        fastActive = false;
+        fastInputs = 0;
+        fastWords = 0;
+        fastInputMask = 0;
+        fastTable.clear();
     }
 
     void contributeForwardInitial(int sid, int delta) {
@@ -641,7 +678,12 @@ struct Engine {
 
         for (CircuitRT* cr : circuits) {
             for (CircuitRT::Port& p : cr->ports) {
-                bool pinVal = cr->signals[p.pinLocal] != 0;
+                bool pinVal;
+                if (cr->fastActive) {
+                    pinVal = p.isOut && p.pinWorld >= 0 && p.pinWorld < capacity && worldSig[p.pinWorld] != 0;
+                } else {
+                    pinVal = cr->signals[p.pinLocal] != 0;
+                }
                 p.lastOut = (p.isOut && pinVal) ? 1 : 0;
                 if (!p.isOut || !pinVal) continue;
                 int adj = p.adjWorld;
@@ -744,7 +786,8 @@ struct Engine {
         }
     }
 
-    void updateCircuits(int count, const int32_t* meta, const int32_t* cellCodes, const int32_t* portData) {
+    void updateCircuits(int count, const int32_t* meta, const int32_t* cellCodes, const int32_t* portData,
+                        const int64_t* fastTables) {
         if (!circuits.empty() || count > 0) std::fill(isCircuitPort.begin(), isCircuitPort.end(), 0);
         if (count <= 0) {
             circuits.clear();
@@ -756,11 +799,14 @@ struct Engine {
         std::vector<CircuitRT*> newOrder;
         newOrder.reserve(count);
         for (int ci = 0; ci < count; ci++) {
-            const int32_t* hd = meta + ci * 8;
+            const int32_t* hd = meta + ci * 12;
             int id = hd[0], cw = hd[1], ch = hd[2], cl = hd[3];
             int cellOff = hd[4];
             int portOff = hd[6];
             int portCount = hd[7];
+            int fastIn = hd[8];
+            int fastWords = hd[9];
+            int fastOff = hd[10];
             alive.insert(id);
             auto it = circuitMap.find(id);
             CircuitRT* cr;
@@ -784,6 +830,11 @@ struct Engine {
                     p.extState = pi < (int) oldExt.size() ? oldExt[pi] : 0;
                     p.lastOut = 0;
                 }
+            }
+            if (fastIn >= 0 && fastWords > 0 && fastTables) {
+                cr->setFast(fastIn, fastWords, fastTables + fastOff);
+            } else {
+                cr->setFast(-1, 0, nullptr);
             }
             for (size_t pi = 0; pi < cr->ports.size(); pi++) {
                 int pw = cr->ports[pi].pinWorld;
@@ -867,6 +918,17 @@ struct Engine {
 
     void tickCircuits(int32_t* ndArr, int& ndCnt, uint16_t nextMask) {
         for (CircuitRT* cr : circuits) {
+            if (cr->fastActive) {
+                uint64_t mask = 0;
+                int inBit = 0;
+                for (CircuitRT::Port& p : cr->ports) {
+                    if (p.isOut) continue;
+                    if (readExternalCircuitSignal(p.adjWorld)) mask |= (uint64_t(1) << inBit);
+                    inBit++;
+                }
+                cr->fastInputMask = mask;
+                continue;
+            }
             int pc = (int) cr->ports.size();
             for (int pi = 0; pi < pc; pi++) {
                 CircuitRT::Port& p = cr->ports[pi];
@@ -877,27 +939,58 @@ struct Engine {
         }
         bool anyCircuitChanged = false;
         for (CircuitRT* cr : circuits) {
-            if (cr->tick()) anyCircuitChanged = true;
+            if (!cr->fastActive && cr->tick()) anyCircuitChanged = true;
         }
         bool portChanged = false;
         for (CircuitRT* cr : circuits) {
-            for (CircuitRT::Port& p : cr->ports) {
-                bool val = cr->signals[p.pinLocal] != 0;
-                if (p.pinWorld >= 0 && p.pinWorld < capacity) {
-                    uint8_t v = val ? 1 : 0;
-                    if (worldSig[p.pinWorld] != v) {
-                        worldSig[p.pinWorld] = v;
-                        portChanged = true;
+            if (cr->fastActive) {
+                bool crChanged = false;
+                size_t rowOff = (size_t) cr->fastInputMask * (size_t) cr->fastWords;
+                int pi = 0;
+                for (CircuitRT::Port& p : cr->ports) {
+                    uint64_t word = cr->fastTable[rowOff + (size_t) (pi >> 6)];
+                    bool val = ((word >> (pi & 63)) & 1ULL) != 0;
+                    if (p.pinWorld >= 0 && p.pinWorld < capacity) {
+                        uint8_t v = val ? 1 : 0;
+                        if (worldSig[p.pinWorld] != v) {
+                            worldSig[p.pinWorld] = v;
+                            portChanged = true;
+                            crChanged = true;
+                        }
+                        if (worldState[p.pinWorld] != v) worldState[p.pinWorld] = v;
                     }
-                    if (worldState[p.pinWorld] != v) worldState[p.pinWorld] = v;
+                    if (p.isOut && (uint8_t) (val ? 1 : 0) != p.lastOut) {
+                        p.lastOut = val ? 1 : 0;
+                        int adj = p.adjWorld;
+                        if (adj >= 0 && adj < capacity && gridType[adj] != 11) {
+                            int td = denseOfWorld[adj];
+                            if (td >= 0) {
+                                applyWorldDeltaExternal(td, val ? 1 : -1, ndArr, ndCnt, nextMask);
+                            }
+                        }
+                    }
+                    pi++;
                 }
-                if (p.isOut && (uint8_t) (val ? 1 : 0) != p.lastOut) {
-                    p.lastOut = val ? 1 : 0;
-                    int adj = p.adjWorld;
-                    if (adj >= 0 && adj < capacity && gridType[adj] != 11) {
-                        int td = denseOfWorld[adj];
-                        if (td >= 0) {
-                            applyWorldDeltaExternal(td, val ? 1 : -1, ndArr, ndCnt, nextMask);
+                if (crChanged) cr->signalVersion.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                for (CircuitRT::Port& p : cr->ports) {
+                    bool val = cr->signals[p.pinLocal] != 0;
+                    if (p.pinWorld >= 0 && p.pinWorld < capacity) {
+                        uint8_t v = val ? 1 : 0;
+                        if (worldSig[p.pinWorld] != v) {
+                            worldSig[p.pinWorld] = v;
+                            portChanged = true;
+                        }
+                        if (worldState[p.pinWorld] != v) worldState[p.pinWorld] = v;
+                    }
+                    if (p.isOut && (uint8_t) (val ? 1 : 0) != p.lastOut) {
+                        p.lastOut = val ? 1 : 0;
+                        int adj = p.adjWorld;
+                        if (adj >= 0 && adj < capacity && gridType[adj] != 11) {
+                            int td = denseOfWorld[adj];
+                            if (td >= 0) {
+                                applyWorldDeltaExternal(td, val ? 1 : -1, ndArr, ndCnt, nextMask);
+                            }
                         }
                     }
                 }
@@ -1356,7 +1449,8 @@ JNIEXPORT jlong JNICALL Java_com_app_core_NativeCore_create(
         JNIEnv* env, jclass, jint size, jint layers,
         jintArray types, jintArray dirs, jbooleanArray signals, jbooleanArray states,
         jint speed, jboolean unlimited,
-        jint circuitCount, jintArray circuitMeta, jintArray circuitCells, jintArray circuitPorts) {
+        jint circuitCount, jintArray circuitMeta, jintArray circuitCells, jintArray circuitPorts,
+        jlongArray circuitFastTables) {
     Engine* e = new Engine();
     e->initGeometry((int) size, (int) layers);
     copyFromJava(e, env, types, dirs, signals, states);
@@ -1364,7 +1458,10 @@ JNIEXPORT jlong JNICALL Java_com_app_core_NativeCore_create(
         jint* meta = env->GetIntArrayElements(circuitMeta, nullptr);
         jint* codes = env->GetIntArrayElements(circuitCells, nullptr);
         jint* ports = env->GetIntArrayElements(circuitPorts, nullptr);
-        e->updateCircuits((int) circuitCount, meta, codes, ports);
+        jlong* fast = circuitFastTables ? env->GetLongArrayElements(circuitFastTables, nullptr) : nullptr;
+        e->updateCircuits((int) circuitCount, meta, codes, ports,
+                          fast ? reinterpret_cast<const int64_t*>(fast) : nullptr);
+        if (fast) env->ReleaseLongArrayElements(circuitFastTables, fast, JNI_ABORT);
         env->ReleaseIntArrayElements(circuitMeta, meta, JNI_ABORT);
         env->ReleaseIntArrayElements(circuitCells, codes, JNI_ABORT);
         env->ReleaseIntArrayElements(circuitPorts, ports, JNI_ABORT);
@@ -1392,7 +1489,8 @@ JNIEXPORT void JNICALL Java_com_app_core_NativeCore_destroy(JNIEnv*, jclass, jlo
 JNIEXPORT void JNICALL Java_com_app_core_NativeCore_rebuild(
         JNIEnv* env, jclass, jlong handle,
         jintArray types, jintArray dirs, jbooleanArray signals, jbooleanArray states,
-        jint circuitCount, jintArray circuitMeta, jintArray circuitCells, jintArray circuitPorts) {
+        jint circuitCount, jintArray circuitMeta, jintArray circuitCells, jintArray circuitPorts,
+        jlongArray circuitFastTables) {
     Engine* e = fromHandle(handle);
     if (!e) return;
     std::lock_guard<std::mutex> lk(e->controlMutex);
@@ -1402,12 +1500,15 @@ JNIEXPORT void JNICALL Java_com_app_core_NativeCore_rebuild(
         jint* meta = env->GetIntArrayElements(circuitMeta, nullptr);
         jint* codes = env->GetIntArrayElements(circuitCells, nullptr);
         jint* ports = env->GetIntArrayElements(circuitPorts, nullptr);
-        e->updateCircuits((int) circuitCount, meta, codes, ports);
+        jlong* fast = circuitFastTables ? env->GetLongArrayElements(circuitFastTables, nullptr) : nullptr;
+        e->updateCircuits((int) circuitCount, meta, codes, ports,
+                          fast ? reinterpret_cast<const int64_t*>(fast) : nullptr);
+        if (fast) env->ReleaseLongArrayElements(circuitFastTables, fast, JNI_ABORT);
         env->ReleaseIntArrayElements(circuitMeta, meta, JNI_ABORT);
         env->ReleaseIntArrayElements(circuitCells, codes, JNI_ABORT);
         env->ReleaseIntArrayElements(circuitPorts, ports, JNI_ABORT);
     } else {
-        e->updateCircuits(0, nullptr, nullptr, nullptr);
+        e->updateCircuits(0, nullptr, nullptr, nullptr, nullptr);
     }
     e->rebuild();
     e->resumeControl();
@@ -1520,8 +1621,19 @@ JNIEXPORT jint JNICALL Java_com_app_core_NativeCore_syncCircuitSignals(
         int n = found->n;
         jint outLen = env->GetArrayLength(out);
         if (outLen >= n) {
-            env->SetBooleanArrayRegion(out, 0, n,
-                    reinterpret_cast<const jboolean*>(found->signals.data()));
+            if (found->fastActive) {
+                std::vector<jboolean> tmp((size_t) n, 0);
+                for (const CircuitRT::Port& p : found->ports) {
+                    if (p.pinLocal >= 0 && p.pinLocal < n) {
+                        tmp[(size_t) p.pinLocal] = (p.pinWorld >= 0 && p.pinWorld < e->capacity &&
+                                e->worldSig[p.pinWorld] != 0) ? 1 : 0;
+                    }
+                }
+                env->SetBooleanArrayRegion(out, 0, n, tmp.data());
+            } else {
+                env->SetBooleanArrayRegion(out, 0, n,
+                        reinterpret_cast<const jboolean*>(found->signals.data()));
+            }
             version = found->signalVersion.load(std::memory_order_relaxed);
         }
     }

@@ -103,13 +103,15 @@ final class NativeCore {
     static native long create(int size, int layers,
                               int[] types, int[] dirs, boolean[] signals, boolean[] states,
                               int speed, boolean unlimited,
-                              int circuitCount, int[] circuitMeta, int[] circuitCells, int[] circuitPorts);
+                              int circuitCount, int[] circuitMeta, int[] circuitCells, int[] circuitPorts,
+                              long[] circuitFastTables);
 
     static native void destroy(long handle);
 
     static native void rebuild(long handle,
                                int[] types, int[] dirs, boolean[] signals, boolean[] states,
-                               int circuitCount, int[] circuitMeta, int[] circuitCells, int[] circuitPorts);
+                               int circuitCount, int[] circuitMeta, int[] circuitCells, int[] circuitPorts,
+                               long[] circuitFastTables);
 
     static native void cellChanged(long handle, int layer, int x, int y,
                                    int type, int dir, boolean sig, boolean state);

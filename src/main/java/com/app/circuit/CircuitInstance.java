@@ -17,6 +17,20 @@ public class CircuitInstance {
     /** Зеркальное отражение по горизонтали (до поворота). */
     public boolean mirrored;
 
+    // Fast mode: только на время текущей сессии, не сериализуется в карту.
+    public transient volatile boolean fastEnabled;
+    public transient volatile CircuitFastTable fastTable;
+    public transient volatile int fastSignalVersion;
+    public transient long fastInputMask;
+    public transient boolean[] fastPreviewSignals;
+
+    public void clearFastState() {
+        fastEnabled = false;
+        fastTable = null;
+        fastSignalVersion++;
+        fastPreviewSignals = null;
+    }
+
     private transient int fw;
     private transient int fh;
     private transient boolean geomReady;

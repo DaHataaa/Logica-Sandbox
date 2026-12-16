@@ -2,6 +2,7 @@ package com.app.core;
 
 import com.app.Config;
 import com.app.circuit.CircuitDefinition;
+import com.app.circuit.CircuitFastTable;
 import com.app.circuit.CircuitInstance;
 import com.app.circuit.CircuitRuntime;
 import com.app.circuit.Port;
@@ -119,6 +120,14 @@ public class SimulationEngine {
         int[] ports = new int[0];
         int[] ids = new int[0];
         int[] lengths = new int[0];
+        long[] fastTables = new long[0];
+    }
+
+    private static CircuitFastTable fastTableFor(CircuitInstance inst) {
+        if (inst == null || !inst.fastEnabled) return null;
+        CircuitFastTable ft = inst.fastTable;
+        if (ft == null || ft.def != inst.def) return null;
+        return ft;
     }
 
     private static final int[] DX = {0, 1, 0, -1};
@@ -241,7 +250,7 @@ public class SimulationEngine {
                 CircuitPack cp = packCircuits();
                 h = NativeCore.create(size, layers, worldBlockTypes, worldBlockDirs,
                         worldSignals, worldBlockStates, currentSpeed.get(), unlimitedSpeed.get(),
-                        cp.count, cp.meta, cp.cells, cp.ports);
+                        cp.count, cp.meta, cp.cells, cp.ports, cp.fastTables);
                 if (h != 0L) {
                     nativeHandle = h;
                     nativeActive = true;
@@ -289,7 +298,7 @@ public class SimulationEngine {
             if (h != 0L) {
                 CircuitPack cp = packCircuits();
                 NativeCore.rebuild(h, worldBlockTypes, worldBlockDirs, worldSignals, worldBlockStates,
-                        cp.count, cp.meta, cp.cells, cp.ports);
+                        cp.count, cp.meta, cp.cells, cp.ports, cp.fastTables);
                 updateNativeCircuitViews(cp);
                 syncNativeForce();
             }
@@ -314,7 +323,7 @@ public class SimulationEngine {
                 if (world.getCircuitCount() > 0) {
                     CircuitPack cp = packCircuits();
                     NativeCore.rebuild(h, worldBlockTypes, worldBlockDirs, worldSignals, worldBlockStates,
-                            cp.count, cp.meta, cp.cells, cp.ports);
+                            cp.count, cp.meta, cp.cells, cp.ports, cp.fastTables);
                     updateNativeCircuitViews(cp);
                     syncNativeForce();
                 } else {
@@ -468,7 +477,7 @@ public class SimulationEngine {
         int n = list.size();
         if (n == 0) return p;
         p.count = n;
-        p.meta = new int[n * 8];
+        p.meta = new int[n * 12];
         p.ids = new int[n];
         p.lengths = new int[n];
         int[] widths = new int[n];
@@ -476,8 +485,10 @@ public class SimulationEngine {
         int[] layerArr = new int[n];
         int[] cellCounts = new int[n];
         int[] portCounts = new int[n];
+        CircuitFastTable[] fastTables = new CircuitFastTable[n];
         int totalCells = 0;
         int totalPorts = 0;
+        long totalFastLongs = 0;
         for (int i = 0; i < n; i++) {
             CircuitInstance inst = list.get(i);
             inst.initGeometry();
@@ -494,11 +505,21 @@ public class SimulationEngine {
             cellCounts[i] = cc;
             totalCells += cc;
             totalPorts += pcnt;
+            CircuitFastTable ft = fastTableFor(inst);
+            if (ft != null) {
+                fastTables[i] = ft;
+                totalFastLongs += ft.table.length;
+            }
         }
         p.cells = new int[totalCells];
         p.ports = new int[totalPorts * 4];
+        if (totalFastLongs > Integer.MAX_VALUE - 8) {
+            throw new IllegalStateException("Fast tables are too large");
+        }
+        p.fastTables = totalFastLongs == 0 ? new long[0] : new long[(int) totalFastLongs];
         int cellOff = 0;
         int portOff = 0;
+        int fastOff = 0;
         for (int i = 0; i < n; i++) {
             CircuitInstance inst = list.get(i);
             CircuitDefinition def = inst.def;
@@ -506,7 +527,7 @@ public class SimulationEngine {
             int pcnt = portCounts[i], cc = cellCounts[i];
             p.ids[i] = inst.id;
             p.lengths[i] = cc;
-            int mb = i * 8;
+            int mb = i * 12;
             p.meta[mb] = inst.id;
             p.meta[mb + 1] = cw;
             p.meta[mb + 2] = ch;
@@ -515,6 +536,18 @@ public class SimulationEngine {
             p.meta[mb + 5] = cc;
             p.meta[mb + 6] = portOff;
             p.meta[mb + 7] = pcnt;
+            CircuitFastTable ft = fastTables[i];
+            if (ft != null) {
+                p.meta[mb + 8] = ft.inputs;
+                p.meta[mb + 9] = ft.words;
+                p.meta[mb + 10] = fastOff;
+                System.arraycopy(ft.table, 0, p.fastTables, fastOff, ft.table.length);
+                fastOff += ft.table.length;
+            } else {
+                p.meta[mb + 8] = -1;
+                p.meta[mb + 9] = 0;
+                p.meta[mb + 10] = 0;
+            }
             int cellPos = cellOff;
             for (int l = 0; l < cl; l++) {
                 String[][] lb = def.getLayerBlocks(l);
@@ -844,9 +877,17 @@ public class SimulationEngine {
             for (CircuitInstance inst : activeCircuits) {
                 CircuitRuntime rt = circuitRuntimes.get(inst.id);
                 if (rt == null) continue;
+                CircuitFastTable ft = fastTableFor(inst);
                 int pc = rt.getPinCount();
                 for (int pi = 0; pi < pc; pi++) {
-                    boolean pinVal = rt.getPinSignal(pi);
+                    boolean pinVal;
+                    if (ft != null) {
+                        int px = inst.getPortWorldX(pi);
+                        int py = inst.getPortWorldY(pi);
+                        pinVal = rt.pinIsOut[pi] && worldSignals[idx(inst.layer, px, py)];
+                    } else {
+                        pinVal = rt.getPinSignal(pi);
+                    }
                     rt.setLastOut(pi, rt.pinIsOut[pi] && pinVal);
                     if (!rt.pinIsOut[pi] || !pinVal) continue;
                     Side s = inst.getPortWorldSide(pi);
@@ -1332,7 +1373,29 @@ public class SimulationEngine {
 
     private boolean tickCircuits() {
         boolean visualChanged = false;
+
+        // Фаза 1: читаем входы всех схем (быстрые — битмаской, обычные — в runtime).
         for (CircuitInstance inst : activeCircuits) {
+            CircuitFastTable ft = fastTableFor(inst);
+            if (ft != null) {
+                long mask = 0L;
+                int inBit = 0;
+                for (int pi = 0, pc = ft.ports; pi < pc; pi++) {
+                    Port port = inst.def.ports.get(pi);
+                    if (port.kind == Port.Kind.OUT) continue;
+                    boolean ext = false;
+                    Side s = inst.getPortWorldSide(pi);
+                    int tx = inst.getPortWorldX(pi) + s.dx;
+                    int ty = inst.getPortWorldY(pi) + s.dy;
+                    if (tx >= 0 && ty >= 0 && tx < size && ty < size) {
+                        ext = readExternalSignal(idx(inst.layer, tx, ty));
+                    }
+                    if (ext) mask |= (1L << inBit);
+                    inBit++;
+                }
+                inst.fastInputMask = mask;
+                continue;
+            }
             CircuitRuntime rt = circuitRuntimes.get(inst.id);
             if (rt == null) continue;
             int pc = rt.getPinCount();
@@ -1348,11 +1411,54 @@ public class SimulationEngine {
                 rt.feedExternalInput(pi, ext);
             }
         }
+
+        // Фаза 2: тикаем только обычные схемы.
         for (CircuitInstance inst : activeCircuits) {
+            if (fastTableFor(inst) != null) continue;
             CircuitRuntime rt = circuitRuntimes.get(inst.id);
             if (rt != null) rt.tick();
         }
+
+        // Фаза 3: записываем сигналы портов в мир.
         for (CircuitInstance inst : activeCircuits) {
+            CircuitFastTable ft = fastTableFor(inst);
+            if (ft != null) {
+                CircuitRuntime rt = circuitRuntimes.get(inst.id);
+                int pc = ft.ports;
+                int rowOff = (int) inst.fastInputMask * ft.words;
+                boolean portChanged = false;
+                for (int pi = 0; pi < pc; pi++) {
+                    long word = ft.table[rowOff + (pi >>> 6)];
+                    boolean val = ((word >>> (pi & 63)) & 1L) != 0L;
+                    int px = inst.getPortWorldX(pi);
+                    int py = inst.getPortWorldY(pi);
+                    int cellIdx = idx(inst.layer, px, py);
+                    if (worldSignals[cellIdx] != val) {
+                        visualChanged = true;
+                        portChanged = true;
+                    }
+                    worldSignals[cellIdx] = val;
+                    worldBlockStates[cellIdx] = val;
+                    Port port = inst.def.ports.get(pi);
+                    if (port.kind == Port.Kind.OUT) {
+                        boolean last = rt != null ? rt.getLastOut(pi) : false;
+                        if (val != last) {
+                            if (rt != null) rt.setLastOut(pi, val);
+                            Side s = inst.getPortWorldSide(pi);
+                            int tx = px + s.dx;
+                            int ty = py + s.dy;
+                            if (tx >= 0 && ty >= 0 && tx < size && ty < size) {
+                                int target = idx(inst.layer, tx, ty);
+                                if (worldBlockTypes[target] != World.TYPE_CIRCUIT) {
+                                    applyDeltaWorld(target, val ? +1 : -1);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (portChanged) inst.fastSignalVersion++;
+                continue;
+            }
             CircuitRuntime rt = circuitRuntimes.get(inst.id);
             if (rt == null) continue;
             int pc = rt.getPinCount();
@@ -1383,6 +1489,30 @@ public class SimulationEngine {
 
     public boolean[] getCircuitSignals(int instanceId) {
         if (nativeActive) return nativeCircuitSignals.get(instanceId);
+        CircuitInstance inst = world.getCircuitById(instanceId);
+        if (inst != null) {
+            CircuitFastTable ft = fastTableFor(inst);
+            if (ft != null) {
+                int w = Math.max(1, inst.def.width);
+                int h = Math.max(1, inst.def.height);
+                int lc = Math.max(1, inst.def.getLayerCount());
+                int len = w * h * lc;
+                boolean[] arr = inst.fastPreviewSignals;
+                if (arr == null || arr.length != len) {
+                    arr = new boolean[len];
+                    inst.fastPreviewSignals = arr;
+                }
+                for (int pi = 0, pc = ft.ports; pi < pc; pi++) {
+                    Port p = inst.def.ports.get(pi);
+                    int px = Math.max(0, Math.min(w - 1, p.x));
+                    int py = Math.max(0, Math.min(h - 1, p.y));
+                    int wx = inst.getPortWorldX(pi);
+                    int wy = inst.getPortWorldY(pi);
+                    arr[py * w + px] = worldSignals[idx(inst.layer, wx, wy)];
+                }
+                return arr;
+            }
+        }
         CircuitRuntime rt = circuitRuntimes.get(instanceId);
         return rt == null ? null : rt.signals;
     }
@@ -1391,6 +1521,10 @@ public class SimulationEngine {
         if (nativeActive) {
             Integer v = nativeCircuitVersions.get(instanceId);
             return v == null ? -1 : v;
+        }
+        CircuitInstance inst = world.getCircuitById(instanceId);
+        if (inst != null && fastTableFor(inst) != null) {
+            return inst.fastSignalVersion;
         }
         CircuitRuntime rt = circuitRuntimes.get(instanceId);
         return rt == null ? -1 : rt.getSignalVersion();

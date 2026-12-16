@@ -100,6 +100,7 @@ public class World {
             circuitOwner[i] = -1;
         }
         synchronized (circuitLock) {
+            for (CircuitInstance ci : circuits.values()) ci.clearFastState();
             circuits.clear();
             nextCircuitId = 1;
         }
@@ -452,6 +453,7 @@ public class World {
             inst = circuits.remove(id);
         }
         if (inst == null) return null;
+        inst.clearFastState();
         inst.initGeometry();
         int fw = inst.getWidth();
         int fh = inst.getHeight();

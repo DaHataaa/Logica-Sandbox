@@ -2,8 +2,10 @@ package com.app.states;
 
 import com.app.Config;
 import com.app.audio.AudioManager;
+import com.app.circuit.CircuitCompiler;
 import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitFactory;
+import com.app.circuit.CircuitFastTable;
 import com.app.circuit.CircuitInstance;
 import com.app.circuit.CircuitRenderer;
 import com.app.core.*;
@@ -104,6 +106,14 @@ public class MainState implements State {
     private boolean pendingCircuitMirrored = false;
     private int lastCircuitPlacedX = -1;
     private int lastCircuitPlacedY = -1;
+
+    // Fast mode интегральных схем (сессионный кэш на CircuitInstance)
+    private final java.util.HashSet<Integer> fastCompiling = new java.util.HashSet<>();
+    private String fastToastText = null;
+    private int fastToastCircuitId = -1;
+    private long fastToastStartNanos = 0L;
+    private long fastToastUntilNanos = 0L;
+    private volatile boolean stateExited = false;
 
     // === Countdown перед запуском скрипта ===
     private boolean scriptCountdownActive = false;
@@ -1562,6 +1572,9 @@ public class MainState implements State {
     public void enter() {
         System.out.println("Entering MainState" + (currentMapName != null ? " - " + currentMapName : ""));
         nextState = this;
+        stateExited = false;
+        fastCompiling.clear();
+        fastToastText = null;
 
         previewMode = Selection.hasClipboard();
         if (previewMode) {
@@ -1578,6 +1591,9 @@ public class MainState implements State {
     @Override
     public void exit() {
         System.out.println("Exiting MainState");
+        stateExited = true;
+        fastCompiling.clear();
+        fastToastText = null;
         cancelScriptCountdown(true);
         simulationEngine.forceStop();
 
@@ -1767,6 +1783,228 @@ public class MainState implements State {
 
         if (scriptCountdownActive) {
             drawScriptCountdown(gc, now);
+        }
+
+        if (!fastCompiling.isEmpty()) {
+            requestRender();
+        }
+        drawCircuitFastButtons(gc, now);
+        drawFastToast(gc, now);
+    }
+
+    // ============================================================
+    // Fast mode интегральных схем: кнопка-молния на блоке
+    // ============================================================
+
+    private double[] circuitScreenBounds(CircuitInstance inst) {
+        if (inst == null) return null;
+        inst.initGeometry();
+        int base = camera.getBaseCellSize();
+        int cellPx = camera.getCellScreenSize();
+        double sx1 = Math.round(camera.worldToScreenX(inst.x * base));
+        double sy1 = Math.round(camera.worldToScreenY(inst.y * base));
+        double sx2 = sx1 + inst.getWidth() * cellPx;
+        double sy2 = sy1 + inst.getHeight() * cellPx;
+        return new double[]{sx1, sy1, sx2, sy2};
+    }
+
+    private double[] fastButtonBounds(CircuitInstance inst) {
+        if (inst == null || inst.layer != world.getCurrentLayer()) return null;
+        double[] b = circuitScreenBounds(inst);
+        if (b == null) return null;
+        double w = b[2] - b[0];
+        double h = b[3] - b[1];
+        if (w < 26 || h < 22) return null;
+        double r = Math.max(7.0, Math.min(10.0, Math.min(w, h) * 0.13));
+        double cx = b[2] - r - 3.0;
+        double cy = b[1] + r + 3.0;
+        double cw = renderer.getCanvas().getWidth();
+        double ch = renderer.getCanvas().getHeight();
+        if (cx + r < 0 || cy + r < 0 || cx - r > cw || cy - r > ch) return null;
+        return new double[]{cx, cy, r, b[0], b[1], b[2], b[3]};
+    }
+
+    private CircuitInstance findFastButtonAt(double sceneX, double sceneY) {
+        Point2D p = getCanvasCoordinates(sceneX, sceneY);
+        List<CircuitInstance> list = world.getCircuitsSnapshot();
+        int layer = world.getCurrentLayer();
+        for (CircuitInstance inst : list) {
+            if (inst.layer != layer) continue;
+            double[] b = fastButtonBounds(inst);
+            if (b == null) continue;
+            double dx = p.getX() - b[0];
+            double dy = p.getY() - b[1];
+            double rr = b[2] + 2.5;
+            if (dx * dx + dy * dy <= rr * rr) return inst;
+        }
+        return null;
+    }
+
+    private void onFastButtonClicked(CircuitInstance inst) {
+        if (inst == null || stateExited || fastCompiling.contains(inst.id)) return;
+        CircuitFastTable existing = inst.fastTable;
+        if (existing != null && existing.def == inst.def) {
+            inst.fastEnabled = !inst.fastEnabled;
+            inst.fastSignalVersion++;
+            renderer.invalidateCircuitPreviews();
+            simulationEngine.markWorldChanged();
+            world.bumpRenderRevision();
+            requestRender();
+            return;
+        }
+        final CircuitDefinition def = inst.def;
+        fastCompiling.add(inst.id);
+        requestRender();
+        Thread t = new Thread(() -> {
+            CircuitCompiler.Result result = null;
+            String err = null;
+            try {
+                result = CircuitCompiler.compile(def);
+            } catch (Throwable ex) {
+                err = ex.getClass().getSimpleName() + (ex.getMessage() != null ? ": " + ex.getMessage() : "");
+            }
+            final CircuitCompiler.Result fr = result;
+            final String fe = err;
+            javafx.application.Platform.runLater(() -> applyFastCompileResult(inst, def, fr, fe));
+        }, "circuit-fast-compile-" + inst.id);
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void applyFastCompileResult(CircuitInstance inst, CircuitDefinition def,
+                                        CircuitCompiler.Result res, String err) {
+        fastCompiling.remove(inst.id);
+        if (stateExited) return;
+        if (world.getCircuitById(inst.id) != inst || inst.def != def) {
+            requestRender();
+            return;
+        }
+        if (res == null || !res.ok()) {
+            showFastToast(inst, res != null && res.error != null ? res.error : (err != null ? err : "Compile failed"));
+            requestRender();
+            return;
+        }
+        inst.fastTable = res.table;
+        inst.fastEnabled = true;
+        inst.fastInputMask = 0L;
+        inst.fastSignalVersion++;
+        renderer.invalidateCircuitPreviews();
+        simulationEngine.markWorldChanged();
+        world.bumpRenderRevision();
+        requestRender();
+    }
+
+    private void showFastToast(CircuitInstance inst, String message) {
+        long now = System.nanoTime();
+        String text = "FAST: " + message;
+        if (text.length() > 64) text = text.substring(0, 61) + "...";
+        fastToastCircuitId = inst.id;
+        fastToastText = text.toUpperCase();
+        fastToastStartNanos = now;
+        fastToastUntilNanos = now + 2_500_000_000L;
+    }
+
+    private void drawCircuitFastButtons(GraphicsContext gc, long now) {
+        List<CircuitInstance> list = world.getCircuitsSnapshot();
+        if (list.isEmpty()) return;
+        ColorConfig colors = SpriteManager.getInstance().getColors();
+        int layer = world.getCurrentLayer();
+        for (CircuitInstance inst : list) {
+            if (inst.layer != layer) continue;
+            double[] b = fastButtonBounds(inst);
+            if (b == null) continue;
+            double cx = b[0], cy = b[1], r = b[2];
+            boolean hasTable = inst.fastTable != null && inst.fastTable.def == inst.def;
+            boolean on = hasTable && inst.fastEnabled;
+            boolean compiling = fastCompiling.contains(inst.id);
+            boolean errorFlash = !on && fastToastText != null && fastToastCircuitId == inst.id && now < fastToastUntilNanos;
+            gc.save();
+            try {
+                Color boltColor;
+                if (errorFlash) {
+                    Color warn = Color.web(colors.getPower());
+                    gc.setFill(Color.web(colors.getPower(), 0.25));
+                    gc.fillOval(cx - r, cy - r, r * 2, r * 2);
+                    gc.setStroke(warn);
+                    gc.setLineWidth(2.2);
+                    gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
+                    boltColor = warn;
+                } else if (compiling) {
+                    double pulse = 0.55 + 0.35 * Math.sin(now / 120_000_000.0);
+                    gc.setFill(Color.web(colors.getBackground(), 0.88));
+                    gc.fillOval(cx - r, cy - r, r * 2, r * 2);
+                    gc.setStroke(Color.web(colors.getArrow(), pulse));
+                    gc.setLineWidth(2.0);
+                    gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
+                    boltColor = Color.web(colors.getArrow(), pulse);
+                } else if (on) {
+                    Color sig = Color.web(colors.getSignalOn());
+                    gc.setFill(sig);
+                    gc.fillOval(cx - r, cy - r, r * 2, r * 2);
+                    gc.setStroke(Color.web(colors.getBackground(), 0.9));
+                    gc.setLineWidth(1.8);
+                    gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
+                    boltColor = Color.web(colors.getBackground());
+                } else {
+                    gc.setFill(Color.web(colors.getBackground(), 0.88));
+                    gc.fillOval(cx - r, cy - r, r * 2, r * 2);
+                    Color stroke = hasTable
+                            ? Color.web(colors.getArrow(), 0.85)
+                            : Color.web(colors.getGrid(), 0.65);
+                    gc.setStroke(stroke);
+                    gc.setLineWidth(1.6);
+                    gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
+                    boltColor = stroke;
+                }
+                gc.setFill(boltColor);
+                double[] px = {
+                        cx + 0.15 * r, cx - 0.45 * r, cx - 0.05 * r,
+                        cx - 0.20 * r, cx + 0.45 * r, cx + 0.05 * r
+                };
+                double[] py = {
+                        cy - 0.70 * r, cy + 0.05 * r, cy + 0.05 * r,
+                        cy + 0.70 * r, cy - 0.10 * r, cy - 0.10 * r
+                };
+                gc.fillPolygon(px, py, 6);
+            } finally {
+                gc.restore();
+            }
+        }
+    }
+
+    private void drawFastToast(GraphicsContext gc, long now) {
+        if (fastToastText == null || now >= fastToastUntilNanos) return;
+        CircuitInstance inst = world.getCircuitById(fastToastCircuitId);
+        if (inst == null || inst.layer != world.getCurrentLayer()) return;
+        double[] sb = circuitScreenBounds(inst);
+        if (sb == null) return;
+        double cw = renderer.getCanvas().getWidth();
+        double ch = renderer.getCanvas().getHeight();
+        if (cw <= 0 || ch <= 0) return;
+        double remain = fastToastUntilNanos - now;
+        double alpha = Math.min(1.0, remain / 350_000_000.0);
+        gc.save();
+        try {
+            gc.setFont(Font.font("Monospaced", FontWeight.BOLD, 11));
+            double tw = fastToastText.length() * 6.8 + 18.0;
+            double th = 22.0;
+            double centerX = (sb[0] + sb[2]) / 2.0;
+            double x = Math.max(4.0, Math.min(cw - tw - 4.0, centerX - tw / 2.0));
+            double y = sb[1] - th - 6.0;
+            if (y < 4.0) y = Math.min(ch - th - 4.0, sb[3] + 6.0);
+            gc.setGlobalAlpha(alpha);
+            gc.setFill(Color.web("#10161e", 0.94));
+            gc.fillRoundRect(x, y, tw, th, 6, 6);
+            ColorConfig colors = SpriteManager.getInstance().getColors();
+            gc.setStroke(Color.web(colors.getPower(), 0.9));
+            gc.setLineWidth(1.2);
+            gc.strokeRoundRect(x + 0.5, y + 0.5, tw - 1.0, th - 1.0, 6, 6);
+            gc.setFill(Color.web("#f2f7fb"));
+            gc.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
+            gc.setTextBaseline(javafx.geometry.VPos.CENTER);
+            gc.fillText(fastToastText, x + 9.0, y + th / 2.0 + 0.5);
+        } finally {
+            gc.restore();
         }
     }
 
@@ -1997,20 +2235,12 @@ public class MainState implements State {
         // Остальные клавиши (без модификаторов Ctrl/Shift)
         switch (event.getCode()) {
             case ESCAPE:
-                // ESC отменяет размещение схемы или вставку из буфера и не выходит в меню, пока есть что отменить
+                // ESC не отменяет выделение и не очищает буфер обмена:
+                // можно скопировать, выйти в меню и вставить в другую карту.
                 if (pendingCircuitDef != null) {
                     cancelCircuitPlacement();
                     return;
                 }
-                if (previewMode) {
-                    previewMode = false;
-                    selection.clear();
-                    Selection.resetClipboard();
-                    if (canPlaySound()) AudioManager.getInstance().playDeselect();
-                    requestRender();
-                    return;
-                }
-                // ESC отменяет незапущенный обратный отсчёт перед скриптом
                 if (scriptCountdownActive) {
                     cancelScriptCountdown(false);
                     return;
@@ -2696,6 +2926,11 @@ public class MainState implements State {
             }
         } else if (event.getButton() == MouseButton.PRIMARY) {
             if (!overPalette && !selecting && !deleteMode) {
+                CircuitInstance fastHit = findFastButtonAt(event.getSceneX(), event.getSceneY());
+                if (fastHit != null) {
+                    onFastButtonClicked(fastHit);
+                    return;
+                }
                 int[] cell = getCellUnderSceneCoords(event.getSceneX(), event.getSceneY());
                 int layer = world.getCurrentLayer();
 
@@ -2784,6 +3019,15 @@ public class MainState implements State {
     public void handleMouseMoved(MouseEvent event) {
         lastSceneMouseX = event.getSceneX();
         lastSceneMouseY = event.getSceneY();
+
+        if (!panning && !selecting && !deleteMode) {
+            CircuitInstance fastHit = findFastButtonAt(event.getSceneX(), event.getSceneY());
+            if (fastHit != null) {
+                renderer.getCanvas().setCursor(javafx.scene.Cursor.HAND);
+            } else if (renderer.getCanvas().getCursor() == javafx.scene.Cursor.HAND) {
+                renderer.getCanvas().setCursor(javafx.scene.Cursor.DEFAULT);
+            }
+        }
 
         if (previewMode || selecting || keyboardCursorActive || pendingCircuitDef != null) {
             requestRender();

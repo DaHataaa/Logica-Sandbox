@@ -1,0 +1,337 @@
+package com.app.circuit;
+
+import com.app.core.World;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+
+/**
+ * Компилятор комбинационных интегральных схем в таблицу истинности.
+ * Схема с циклом не компилируется. Таблица хранится только в памяти.
+ */
+public final class CircuitCompiler {
+    public static final class Result {
+        public final CircuitFastTable table;
+        public final String error;
+
+        private Result(CircuitFastTable table, String error) {
+            this.table = table;
+            this.error = error;
+        }
+
+        public boolean ok() {
+            return table != null;
+        }
+    }
+
+    private static final int[] DX = {0, 1, 0, -1};
+    private static final int[] DY = {-1, 0, 1, 0};
+
+    private CircuitCompiler() {
+    }
+
+    public static Result compile(CircuitDefinition def) {
+        if (def == null) return error("No circuit");
+        int w = Math.max(1, def.width);
+        int h = Math.max(1, def.height);
+        int layers = Math.max(1, def.getLayerCount());
+        int layerSize = w * h;
+        int n = layerSize * layers;
+        int[] types = new int[n];
+        int[] dirs = new int[n];
+
+        for (int l = 0; l < layers; l++) {
+            String[][] lb = def.getLayerBlocks(l);
+            int base = l * layerSize;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    String raw = (lb != null && y < lb.length && lb[y] != null && x < lb[y].length)
+                            ? lb[y][x] : "0";
+                    int code = CircuitRuntime.packCellToken(raw);
+                    int idx = base + y * w + x;
+                    types[idx] = code & 15;
+                    dirs[idx] = (code >> 4) & 3;
+                }
+            }
+        }
+
+        int portCount = def.ports == null ? 0 : def.ports.size();
+        if (portCount == 0) return error("No ports");
+        int[] pinCell = new int[portCount];
+        boolean[] pinOut = new boolean[portCount];
+        int[] inPortIndex = new int[portCount];
+        int inCount = 0;
+        for (int i = 0; i < portCount; i++) {
+            Port p = def.ports.get(i);
+            if (p == null) return error("Invalid port");
+            int px = Math.max(0, Math.min(w - 1, p.x));
+            int py = Math.max(0, Math.min(h - 1, p.y));
+            pinCell[i] = py * w + px;
+            pinOut[i] = p.kind == Port.Kind.OUT;
+            if (!pinOut[i]) inPortIndex[i] = inCount++;
+        }
+        if (inCount >= 31) {
+            return error("Too many inputs (2^" + inCount + ")");
+        }
+
+        // Граф зависимостей: deps[target] = клетки-источники, влияющие на ns target (с кратностью).
+        @SuppressWarnings("unchecked")
+        ArrayList<Integer>[] deps = new ArrayList[n];
+        @SuppressWarnings("unchecked")
+        ArrayList<Integer>[] extDeps = new ArrayList[n];
+        for (int i = 0; i < n; i++) {
+            deps[i] = new ArrayList<>();
+            extDeps[i] = new ArrayList<>();
+        }
+
+        // Внешние входы (порты IN на слое 0).
+        for (int pi = 0; pi < portCount; pi++) {
+            if (pinOut[pi]) continue;
+            int inp = inPortIndex[pi];
+            int idx = pinCell[pi];
+            extDeps[idx].add(inp);
+            if (types[idx] == World.TYPE_GETTER) {
+                int local = idx % layerSize;
+                int x = local % w;
+                int y = local / w;
+                int d = dirs[idx];
+                int nx = x + DX[d];
+                int ny = y + DY[d];
+                if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                    extDeps[ny * w + nx].add(inp);
+                }
+            }
+        }
+
+        // Внутренние связи сигналов.
+        for (int l = 0; l < layers; l++) {
+            int base = l * layerSize;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int s = base + y * w + x;
+                    int t = types[s];
+                    if (t == World.TYPE_EMPTY) continue;
+                    int dir = dirs[s];
+                    if (t == World.TYPE_ARROW || t == World.TYPE_AND || t == World.TYPE_OR
+                            || t == World.TYPE_XOR || t == World.TYPE_NOT) {
+                        int nx = x + DX[dir];
+                        int ny = y + DY[dir];
+                        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                            deps[base + ny * w + nx].add(s);
+                        }
+                    } else if (t == World.TYPE_BRIDGE) {
+                        int nx = x + DX[dir] * 2;
+                        int ny = y + DY[dir] * 2;
+                        if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+                            deps[base + ny * w + nx].add(s);
+                        }
+                    } else if (t == World.TYPE_POWER) {
+                        if (y > 0 && types[base + (y - 1) * w + x] != World.TYPE_EMPTY)
+                            deps[base + (y - 1) * w + x].add(s);
+                        if (y + 1 < h && types[base + (y + 1) * w + x] != World.TYPE_EMPTY)
+                            deps[base + (y + 1) * w + x].add(s);
+                        if (x > 0 && types[base + y * w + (x - 1)] != World.TYPE_EMPTY)
+                            deps[base + y * w + (x - 1)].add(s);
+                        if (x + 1 < w && types[base + y * w + (x + 1)] != World.TYPE_EMPTY)
+                            deps[base + y * w + (x + 1)].add(s);
+                    }
+
+                    // Любой сигнал подхватывается соседними getter'ами (как в CircuitRuntime.propagateChange).
+                    if (y > 0) {
+                        int g = base + (y - 1) * w + x;
+                        if (types[g] == World.TYPE_GETTER && dirs[g] == 0) {
+                            deps[g].add(s);
+                            if (y - 2 >= 0) deps[base + (y - 2) * w + x].add(s);
+                        }
+                    }
+                    if (x + 1 < w) {
+                        int g = base + y * w + (x + 1);
+                        if (types[g] == World.TYPE_GETTER && dirs[g] == 1) {
+                            deps[g].add(s);
+                            if (x + 2 < w) deps[base + y * w + (x + 2)].add(s);
+                        }
+                    }
+                    if (y + 1 < h) {
+                        int g = base + (y + 1) * w + x;
+                        if (types[g] == World.TYPE_GETTER && dirs[g] == 2) {
+                            deps[g].add(s);
+                            if (y + 2 < h) deps[base + (y + 2) * w + x].add(s);
+                        }
+                    }
+                    if (x > 0) {
+                        int g = base + y * w + (x - 1);
+                        if (types[g] == World.TYPE_GETTER && dirs[g] == 3) {
+                            deps[g].add(s);
+                            if (x - 2 >= 0) deps[base + y * w + (x - 2)].add(s);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Power всегда 1 и не зависит от входов.
+        for (int i = 0; i < n; i++) {
+            if (types[i] == World.TYPE_POWER) {
+                deps[i].clear();
+                extDeps[i].clear();
+            }
+        }
+
+        // Peg на разных слоях в одной точке: состояние = OR входов всех aligned-пегов.
+        boolean hasPegs = false;
+        for (int i = 0; i < layerSize; i++) {
+            int count = 0;
+            for (int l = 0; l < layers; l++) {
+                if (types[l * layerSize + i] == World.TYPE_PEG) count++;
+            }
+            if (count <= 1) continue;
+            hasPegs = true;
+            ArrayList<Integer> unionDeps = new ArrayList<>();
+            ArrayList<Integer> unionExt = new ArrayList<>();
+            for (int l = 0; l < layers; l++) {
+                int c = l * layerSize + i;
+                if (types[c] == World.TYPE_PEG) {
+                    unionDeps.addAll(deps[c]);
+                    unionExt.addAll(extDeps[c]);
+                }
+            }
+            for (int l = 0; l < layers; l++) {
+                int c = l * layerSize + i;
+                if (types[c] == World.TYPE_PEG) {
+                    deps[c] = new ArrayList<>(unionDeps);
+                    extDeps[c] = new ArrayList<>(unionExt);
+                }
+            }
+        }
+
+        // Топологическая сортировка и проверка циклов.
+        int nonEmpty = 0;
+        for (int i = 0; i < n; i++) if (types[i] != World.TYPE_EMPTY) nonEmpty++;
+        int[] indeg = new int[n];
+        @SuppressWarnings("unchecked")
+        ArrayList<Integer>[] outs = new ArrayList[n];
+        for (int i = 0; i < n; i++) outs[i] = new ArrayList<>();
+        for (int c = 0; c < n; c++) {
+            if (types[c] == World.TYPE_EMPTY) continue;
+            for (int s : deps[c]) {
+                if (types[s] == World.TYPE_EMPTY) continue;
+                if (s == c) return error("Loop detected");
+                outs[s].add(c);
+                indeg[c]++;
+            }
+        }
+        int[] topo = new int[nonEmpty];
+        int topoCount = 0;
+        int[] queue = new int[nonEmpty];
+        int qHead = 0, qTail = 0;
+        for (int i = 0; i < n; i++) {
+            if (types[i] != World.TYPE_EMPTY && indeg[i] == 0) queue[qTail++] = i;
+        }
+        while (qHead < qTail) {
+            int u = queue[qHead++];
+            topo[topoCount++] = u;
+            for (int v : outs[u]) {
+                if (--indeg[v] == 0) queue[qTail++] = v;
+            }
+        }
+        if (topoCount != nonEmpty) {
+            return error("Loop detected");
+        }
+
+        int rows = 1 << inCount;
+        int portWords = (portCount + 63) / 64;
+        long totalLongs = (long) rows * (long) portWords;
+        if (totalLongs > Integer.MAX_VALUE - 8) {
+            return error("Truth table is too large");
+        }
+        long[] table;
+        try {
+            table = new long[(int) totalLongs];
+        } catch (OutOfMemoryError oom) {
+            return error("Not enough memory for truth table");
+        }
+
+        long[] sig = new long[n];
+        long[] inBits = new long[inCount];
+        try {
+            for (int baseRow = 0; baseRow < rows; baseRow += 64) {
+                int chunk = Math.min(64, rows - baseRow);
+                long valid = chunk == 64 ? -1L : ((1L << chunk) - 1L);
+                Arrays.fill(sig, 0L);
+                for (int j = 0; j < inCount; j++) {
+                    long bits = 0L;
+                    for (int r = 0; r < chunk; r++) {
+                        if ((((baseRow + r) >>> j) & 1) != 0) bits |= (1L << r);
+                    }
+                    inBits[j] = bits;
+                }
+                for (int ti = 0; ti < topoCount; ti++) {
+                    int idx = topo[ti];
+                    int type = types[idx];
+                    if (type == World.TYPE_POWER) {
+                        sig[idx] = -1L;
+                        continue;
+                    }
+                    ArrayList<Integer> ds = deps[idx];
+                    ArrayList<Integer> es = extDeps[idx];
+                    switch (type) {
+                        case World.TYPE_NOT: {
+                            long any = 0L;
+                            for (int k = 0, sz = ds.size(); k < sz; k++) any |= sig[ds.get(k)];
+                            for (int k = 0, sz = es.size(); k < sz; k++) any |= inBits[es.get(k)];
+                            sig[idx] = ~any;
+                            break;
+                        }
+                        case World.TYPE_XOR: {
+                            long x = 0L;
+                            for (int k = 0, sz = ds.size(); k < sz; k++) x ^= sig[ds.get(k)];
+                            for (int k = 0, sz = es.size(); k < sz; k++) x ^= inBits[es.get(k)];
+                            sig[idx] = x;
+                            break;
+                        }
+                        case World.TYPE_AND: {
+                            long ge1 = 0L, ge2 = 0L;
+                            for (int k = 0, sz = ds.size(); k < sz; k++) {
+                                long v = sig[ds.get(k)];
+                                ge2 |= ge1 & v;
+                                ge1 |= v;
+                            }
+                            for (int k = 0, sz = es.size(); k < sz; k++) {
+                                long v = inBits[es.get(k)];
+                                ge2 |= ge1 & v;
+                                ge1 |= v;
+                            }
+                            sig[idx] = ge2;
+                            break;
+                        }
+                        default: {
+                            long any = 0L;
+                            for (int k = 0, sz = ds.size(); k < sz; k++) any |= sig[ds.get(k)];
+                            for (int k = 0, sz = es.size(); k < sz; k++) any |= inBits[es.get(k)];
+                            sig[idx] = any;
+                            break;
+                        }
+                    }
+                }
+                for (int pi = 0; pi < portCount; pi++) {
+                    long bits = sig[pinCell[pi]] & valid;
+                    if (bits == 0L) continue;
+                    int word = pi >>> 6;
+                    long maskBit = 1L << (pi & 63);
+                    while (bits != 0L) {
+                        int r = Long.numberOfTrailingZeros(bits);
+                        table[(baseRow + r) * portWords + word] |= maskBit;
+                        bits &= bits - 1L;
+                    }
+                }
+            }
+        } catch (OutOfMemoryError oom) {
+            return error("Not enough memory for truth table");
+        }
+        return new Result(new CircuitFastTable(def, inCount, portCount, portWords, rows, table), null);
+    }
+
+    private static Result error(String msg) {
+        return new Result(null, msg);
+    }
+}

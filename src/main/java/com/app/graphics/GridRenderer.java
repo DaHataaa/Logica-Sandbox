@@ -519,6 +519,12 @@ public class GridRenderer {
         return cachedCircuits;
     }
 
+    public void invalidateCircuitPreviews() {
+        circuitPreviewCache.clear();
+        circuitPreviewCachePixels = 0;
+        frameDirty = true;
+    }
+
     private void renderCircuits(int layer, int cellScreenSize) {
         List<CircuitInstance> insts = getCircuitsForRender();
         if (insts.isEmpty()) return;
