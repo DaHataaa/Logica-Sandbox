@@ -1666,6 +1666,8 @@ public class MainState implements State {
 
         GraphicsContext gc = renderer.getCanvas().getGraphicsContext2D();
 
+        drawFastCircuitHighlights(gc);
+
         if (pendingCircuitDef != null) {
             drawCircuitPlacementGhost(gc);
         }
@@ -1815,9 +1817,14 @@ public class MainState implements State {
         double w = b[2] - b[0];
         double h = b[3] - b[1];
         if (w < 26 || h < 22) return null;
-        double r = Math.max(7.0, Math.min(10.0, Math.min(w, h) * 0.13));
-        double cx = b[2] - r - 3.0;
-        double cy = b[1] + r + 3.0;
+        double cellPx = camera.getCellScreenSize();
+        double r = Math.max(5.0, cellPx * 0.34);
+        double margin = Math.max(1.5, cellPx * 0.10);
+        if (r * 2 + margin * 2 > w || r * 2 + margin * 2 > h) {
+            r = Math.max(3.0, Math.min(w, h) / 2.0 - margin);
+        }
+        double cx = b[2] - r - margin;
+        double cy = b[1] + r + margin;
         double cw = renderer.getCanvas().getWidth();
         double ch = renderer.getCanvas().getHeight();
         if (cx + r < 0 || cy + r < 0 || cx - r > cw || cy - r > ch) return null;
@@ -1834,7 +1841,7 @@ public class MainState implements State {
             if (b == null) continue;
             double dx = p.getX() - b[0];
             double dy = p.getY() - b[1];
-            double rr = b[2] + 2.5;
+            double rr = b[2] + Math.max(2.0, camera.getCellScreenSize() * 0.08);
             if (dx * dx + dy * dy <= rr * rr) return inst;
         }
         return null;
@@ -1902,6 +1909,56 @@ public class MainState implements State {
         fastToastText = text.toUpperCase();
         fastToastStartNanos = now;
         fastToastUntilNanos = now + 2_500_000_000L;
+    }
+
+    private void drawFastCircuitHighlights(GraphicsContext gc) {
+        List<CircuitInstance> list = world.getCircuitsSnapshot();
+        if (list.isEmpty()) return;
+        int layer = world.getCurrentLayer();
+        ColorConfig colors = SpriteManager.getInstance().getColors();
+        double cellPx = camera.getCellScreenSize();
+        double cw = renderer.getCanvas().getWidth();
+        double ch = renderer.getCanvas().getHeight();
+        for (CircuitInstance inst : list) {
+            if (inst.layer != layer) continue;
+            if (!inst.fastEnabled) continue;
+            CircuitFastTable ft = inst.fastTable;
+            if (ft == null || ft.def != inst.def) continue;
+            double[] b = circuitScreenBounds(inst);
+            if (b == null) continue;
+            double x1 = b[0], y1 = b[1], x2 = b[2], y2 = b[3];
+            double w = x2 - x1, h = y2 - y1;
+            if (w < 12 || h < 12) continue;
+            if (x2 < -4 || y2 < -4 || x1 > cw + 4 || y1 > ch + 4) continue;
+            double step = Math.max(6.0, cellPx * 0.5);
+            double lw = Math.max(1.0, cellPx * 0.055);
+            gc.save();
+            try {
+                gc.beginPath();
+                gc.rect(x1, y1, w, h);
+                gc.clip();
+                gc.setFill(Color.web(colors.getSignalOn(), 0.055));
+                gc.fillRect(x1, y1, w, h);
+                gc.setStroke(Color.web(colors.getSignalOn(), 0.26));
+                gc.setLineWidth(lw);
+                for (double off = -h; off <= w + h; off += step) {
+                    gc.strokeLine(x1 + off, y1, x1 + off + h, y2);
+                }
+                for (double off = -h; off <= w + h; off += step) {
+                    gc.strokeLine(x1 + off, y2, x1 + off + h, y1);
+                }
+            } finally {
+                gc.restore();
+            }
+            gc.save();
+            try {
+                gc.setStroke(Color.web(colors.getSignalOn(), 0.75));
+                gc.setLineWidth(Math.max(1.2, cellPx * 0.07));
+                gc.strokeRect(x1 + 1.0, y1 + 1.0, Math.max(0.0, w - 2.0), Math.max(0.0, h - 2.0));
+            } finally {
+                gc.restore();
+            }
+        }
     }
 
     private void drawCircuitFastButtons(GraphicsContext gc, long now) {
