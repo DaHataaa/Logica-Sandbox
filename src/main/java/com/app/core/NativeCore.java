@@ -9,7 +9,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 
 /**
- * JNI-мост к нативному C++ ядру симуляции (logiccore.dll).
+ * JNI-мост к нативному C++ ядру симуляции (logiccore.dll / liblogiccore.so).
  * Библиотека лежит ресурсом в jar и извлекается в data/native при первом запуске.
  * Если библиотека недоступна — SimulationEngine прозрачно использует Java-ядро.
  */
@@ -23,14 +23,29 @@ final class NativeCore {
         try {
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
             String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
-            if (os.contains("win") && (arch.contains("amd64") || arch.contains("x86_64"))) {
-                byte[] bytes = readResource("/native/windows-x64/logiccore.dll");
+            boolean x64 = arch.contains("amd64") || arch.contains("x86_64");
+            String resource = null;
+            String devRelative = null;
+            String extension = null;
+            if (os.contains("win") && x64) {
+                resource = "/native/windows-x64/logiccore.dll";
+                devRelative = "src/main/resources/native/windows-x64/logiccore.dll";
+                extension = ".dll";
+            } else if (os.contains("linux") && x64) {
+                resource = "/native/linux-x64/liblogiccore.so";
+                devRelative = "src/main/resources/native/linux-x64/liblogiccore.so";
+                extension = ".so";
+            }
+            if (resource == null) {
+                err = "native core is not available for " + os + "/" + arch;
+            } else {
+                byte[] bytes = readResource(resource);
                 if (bytes == null) {
-                    Path dev = Config.getBaseDir().resolve("src/main/resources/native/windows-x64/logiccore.dll");
+                    Path dev = Config.getBaseDir().resolve(devRelative);
                     if (Files.exists(dev)) bytes = Files.readAllBytes(dev);
                 }
                 if (bytes == null) {
-                    err = "native resource not found in classpath";
+                    err = "native resource not found in classpath: " + resource;
                 } else {
                     Path dir;
                     try {
@@ -43,22 +58,20 @@ final class NativeCore {
                     }
                     long hash = 1125899906842597L;
                     for (byte b : bytes) hash = 31L * hash + (b & 0xFF);
-                    String name = "logiccore-" + Integer.toHexString((int) (hash ^ (hash >>> 32))) + ".dll";
-                    Path dll = dir.resolve(name);
-                    if (!Files.exists(dll) || Files.size(dll) != bytes.length) {
+                    String name = "logiccore-" + Integer.toHexString((int) (hash ^ (hash >>> 32))) + extension;
+                    Path lib = dir.resolve(name);
+                    if (!Files.exists(lib) || Files.size(lib) != bytes.length) {
                         Path tmp = dir.resolve(name + ".tmp");
                         Files.write(tmp, bytes);
                         try {
-                            Files.move(tmp, dll, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                            Files.move(tmp, lib, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                         } catch (Exception ex) {
-                            Files.move(tmp, dll, StandardCopyOption.REPLACE_EXISTING);
+                            Files.move(tmp, lib, StandardCopyOption.REPLACE_EXISTING);
                         }
                     }
-                    System.load(dll.toAbsolutePath().toString());
+                    System.load(lib.toAbsolutePath().toString());
                     ok = true;
                 }
-            } else {
-                err = "native core is not available for " + os + "/" + arch;
             }
         } catch (Throwable t) {
             err = t.getClass().getSimpleName() + ": " + t.getMessage();

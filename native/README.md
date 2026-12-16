@@ -31,6 +31,19 @@ Zig ищется в `native\_pydeps\ziglang\zig.exe`, затем в соседн
 python -m pip install --target native\_pydeps ziglang
 ```
 
+## Linux x64
+
+Для Linux ядро собирается в `liblogiccore.so`. Нужны `g++` и JDK с `include/jni.h`:
+
+```bash
+./native/build.sh
+```
+
+Скрипт компилирует `src/logiccore.cpp` в `native/linux-x64/liblogiccore.so` и копирует результат
+в `src/main/resources/native/linux-x64/liblogiccore.so`. Готовая `.so` уже лежит в репозитории.
+`NativeCore` на Linux x64 загружает её из jar-ресурса `/native/linux-x64/liblogiccore.so` так же,
+как DLL на Windows; при ошибке загрузки приложение переключается на Java-ядро.
+
 ## Как DLL попадает в приложение
 
 - Maven упаковывает `src/main/resources/native/windows-x64/logiccore.dll` в jar как

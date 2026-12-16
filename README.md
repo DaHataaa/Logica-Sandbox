@@ -75,6 +75,21 @@ java -cp target/Logica-Sandbox-2.0.0.jar com.app.Launcher
 В IntelliJ IDEA: открой `pom.xml`, дай Maven подтянуть зависимости и запусти `com.app.Launcher`
 (или `com.app.Main`).
 
+### Linux x64
+
+На Linux проект собирается из исходников — Maven подтянет Linux-нативы JavaFX:
+
+```bash
+sudo apt install -y openjdk-21-jdk maven
+git clone https://github.com/DaHataaa/Logica-Sandbox.git
+cd Logica-Sandbox
+mvn javafx:run
+```
+
+Нативное C++ ядро для Linux собирается через `./native/build.sh` (нужны `g++` и JDK с `include/jni.h`);
+готовая `native/linux-x64/liblogiccore.so` уже лежит в репозитории. Если `.so` недоступна,
+приложение автоматически работает на Java-ядре.
+
 ---
 
 ## Управление
@@ -295,10 +310,13 @@ Logica-Sandbox/
 │  ├─ states/           MainState, MenuState, SettingsState, TexturepackState
 │  └─ ui/               BlockPalette, CircuitLibraryDialog, ScriptsDialog,
 │                       HelpDialog, TextEditorDialog, ContextMenuPopup, UiKit
-├─ src/main/resources/native/windows-x64/logiccore.dll
+├─ src/main/resources/native/
+│  ├─ windows-x64/logiccore.dll
+│  └─ linux-x64/liblogiccore.so
 ├─ data/                карты, схемы, скрипты, звуки, текстурпаки, конфиг
 ├─ docs/demo.gif        анимированный превью-ролик
-├─ native/              C++/JNI ядро: src/logiccore.cpp, build.ps1, windows-x64/logiccore.dll
+├─ native/              C++/JNI ядро: src/logiccore.cpp, build.ps1, build.sh,
+│                       windows-x64/logiccore.dll, linux-x64/liblogiccore.so
 ├─ pom.xml              JavaFX 21.0.3 · Gson 2.10.1 · shade-plugin
 └─ LICENSE              MIT
 ```
@@ -307,10 +325,12 @@ Logica-Sandbox/
 
 ```text
 native/
-├─ src/logiccore.cpp          ядро + JNI + интегральные схемы
-├─ build.ps1                  сборка DLL и копирование в ресурсы проекта
-├─ windows-x64/logiccore.dll  готовая библиотека (дублируется в src/main/resources)
-└─ README.md                  заметки по сборке и подключению
+├─ src/logiccore.cpp            ядро + JNI + интегральные схемы
+├─ build.ps1                    сборка DLL под Windows и копирование в ресурсы
+├─ build.sh                     сборка .so под Linux и копирование в ресурсы
+├─ windows-x64/logiccore.dll    готовая библиотека для Windows
+├─ linux-x64/liblogiccore.so    готовая библиотека для Linux x64
+└─ README.md                    заметки по сборке и подключению
 ```
 
 `native\build.ps1` собирает DLL в `native\windows-x64\logiccore.dll` и копирует её в
