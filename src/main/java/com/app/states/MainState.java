@@ -1814,17 +1814,11 @@ public class MainState implements State {
         if (inst == null || inst.layer != world.getCurrentLayer()) return null;
         double[] b = circuitScreenBounds(inst);
         if (b == null) return null;
-        double w = b[2] - b[0];
-        double h = b[3] - b[1];
-        if (w < 26 || h < 22) return null;
         double cellPx = camera.getCellScreenSize();
-        double r = Math.max(5.0, cellPx * 0.34);
-        double margin = Math.max(1.5, cellPx * 0.10);
-        if (r * 2 + margin * 2 > w || r * 2 + margin * 2 > h) {
-            r = Math.max(3.0, Math.min(w, h) / 2.0 - margin);
-        }
-        double cx = b[2] - r - margin;
-        double cy = b[1] + r + margin;
+        if (cellPx < 6) return null;
+        double r = cellPx * 0.35;
+        double cx = b[2] - cellPx * 0.5;
+        double cy = b[1] + cellPx * 0.5;
         double cw = renderer.getCanvas().getWidth();
         double ch = renderer.getCanvas().getHeight();
         if (cx + r < 0 || cy + r < 0 || cx - r > cw || cy - r > ch) return null;
@@ -1841,7 +1835,7 @@ public class MainState implements State {
             if (b == null) continue;
             double dx = p.getX() - b[0];
             double dy = p.getY() - b[1];
-            double rr = b[2] + Math.max(2.0, camera.getCellScreenSize() * 0.08);
+            double rr = b[2] + camera.getCellScreenSize() * 0.08;
             if (dx * dx + dy * dy <= rr * rr) return inst;
         }
         return null;
@@ -1928,10 +1922,10 @@ public class MainState implements State {
             if (b == null) continue;
             double x1 = b[0], y1 = b[1], x2 = b[2], y2 = b[3];
             double w = x2 - x1, h = y2 - y1;
-            if (w < 12 || h < 12) continue;
+            if (cellPx < 4 || w < 12 || h < 12) continue;
             if (x2 < -4 || y2 < -4 || x1 > cw + 4 || y1 > ch + 4) continue;
-            double step = Math.max(6.0, cellPx * 0.5);
-            double lw = Math.max(1.0, cellPx * 0.055);
+            double step = cellPx * 0.5;
+            double lw = Math.max(0.8, cellPx * 0.055);
             gc.save();
             try {
                 gc.beginPath();
@@ -1952,9 +1946,10 @@ public class MainState implements State {
             }
             gc.save();
             try {
+                double bw = Math.max(0.8, cellPx * 0.07);
                 gc.setStroke(Color.web(colors.getSignalOn(), 0.75));
-                gc.setLineWidth(Math.max(1.2, cellPx * 0.07));
-                gc.strokeRect(x1 + 1.0, y1 + 1.0, Math.max(0.0, w - 2.0), Math.max(0.0, h - 2.0));
+                gc.setLineWidth(bw);
+                gc.strokeRect(x1 + bw / 2, y1 + bw / 2, Math.max(0.0, w - bw), Math.max(0.0, h - bw));
             } finally {
                 gc.restore();
             }
@@ -1966,6 +1961,8 @@ public class MainState implements State {
         if (list.isEmpty()) return;
         ColorConfig colors = SpriteManager.getInstance().getColors();
         int layer = world.getCurrentLayer();
+        double cellPx = camera.getCellScreenSize();
+        double baseLw = Math.max(1.0, cellPx * 0.065);
         for (CircuitInstance inst : list) {
             if (inst.layer != layer) continue;
             double[] b = fastButtonBounds(inst);
@@ -1983,7 +1980,7 @@ public class MainState implements State {
                     gc.setFill(Color.web(colors.getPower(), 0.25));
                     gc.fillOval(cx - r, cy - r, r * 2, r * 2);
                     gc.setStroke(warn);
-                    gc.setLineWidth(2.2);
+                    gc.setLineWidth(baseLw * 1.25);
                     gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
                     boltColor = warn;
                 } else if (compiling) {
@@ -1991,7 +1988,7 @@ public class MainState implements State {
                     gc.setFill(Color.web(colors.getBackground(), 0.88));
                     gc.fillOval(cx - r, cy - r, r * 2, r * 2);
                     gc.setStroke(Color.web(colors.getArrow(), pulse));
-                    gc.setLineWidth(2.0);
+                    gc.setLineWidth(baseLw * 1.1);
                     gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
                     boltColor = Color.web(colors.getArrow(), pulse);
                 } else if (on) {
@@ -1999,7 +1996,7 @@ public class MainState implements State {
                     gc.setFill(sig);
                     gc.fillOval(cx - r, cy - r, r * 2, r * 2);
                     gc.setStroke(Color.web(colors.getBackground(), 0.9));
-                    gc.setLineWidth(1.8);
+                    gc.setLineWidth(baseLw);
                     gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
                     boltColor = Color.web(colors.getBackground());
                 } else {
@@ -2009,7 +2006,7 @@ public class MainState implements State {
                             ? Color.web(colors.getArrow(), 0.85)
                             : Color.web(colors.getGrid(), 0.65);
                     gc.setStroke(stroke);
-                    gc.setLineWidth(1.6);
+                    gc.setLineWidth(baseLw * 0.9);
                     gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
                     boltColor = stroke;
                 }
