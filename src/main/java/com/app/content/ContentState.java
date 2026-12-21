@@ -177,6 +177,47 @@ public final class ContentState {
         return entries.get(item.key());
     }
 
+    /** Запись реестра, указывающая на локальный файл/папку с данным именем (без привязки к id каталога). */
+    public synchronized Entry entryForLocalFile(ContentItem.Kind kind, String localFile) {
+        load();
+        if (kind == null || localFile == null || localFile.isEmpty()) return null;
+        for (Entry e : entries.values()) {
+            if (kind.name().equals(e.kind) && e.localFile != null && e.localFile.equalsIgnoreCase(localFile)) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    /** После переименования локального файла переносит привязку реестра на новое имя. */
+    public synchronized boolean relink(ContentItem.Kind kind, String oldLocalFile, String newLocalFile) {
+        load();
+        if (kind == null || oldLocalFile == null || newLocalFile == null
+                || oldLocalFile.isEmpty() || newLocalFile.isEmpty()
+                || oldLocalFile.equalsIgnoreCase(newLocalFile)) {
+            return false;
+        }
+        boolean changed = false;
+        for (Entry e : entries.values()) {
+            if (kind.name().equals(e.kind) && e.localFile != null && e.localFile.equalsIgnoreCase(oldLocalFile)) {
+                e.localFile = newLocalFile;
+                changed = true;
+            }
+        }
+        if (changed) save();
+        return changed;
+    }
+
+    /** Убирает из реестра записи, указывающие на удалённый локальный файл/папку. */
+    public synchronized boolean unregisterByLocalFile(ContentItem.Kind kind, String localFile) {
+        load();
+        if (kind == null || localFile == null || localFile.isEmpty()) return false;
+        boolean removed = entries.values().removeIf(e ->
+                kind.name().equals(e.kind) && e.localFile != null && e.localFile.equalsIgnoreCase(localFile));
+        if (removed) save();
+        return removed;
+    }
+
     public synchronized Path localPathFor(ContentItem item) {
         load();
         Entry e = entries.get(item.key());

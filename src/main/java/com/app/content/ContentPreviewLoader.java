@@ -97,6 +97,13 @@ public final class ContentPreviewLoader {
         request(key, local, url, cacheName, cb);
     }
 
+    /** Загрузка спрайта из произвольного локального файла (для чисто локальных паков). */
+    public static void requestSpriteFile(Path file, String key, Callback cb) {
+        if (file == null || !Files.isRegularFile(file)) return;
+        String k = "f|" + file.toAbsolutePath().normalize() + "|" + key;
+        request(k, file, "", "unused", cb);
+    }
+
     private static void request(String key, Path localFile, String url, String cacheName, Callback cb) {
         boolean callNow = false;
         Image existing;

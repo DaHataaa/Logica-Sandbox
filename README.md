@@ -28,7 +28,8 @@
 - **Комфортный редактор** — выделение, буфер обмена, Undo/Redo, повороты, отражения
 - **Кастомизация** — текстурпаки, цвета и звуки в `data/`
 - **Обновления** — тихая проверка новых релизов на GitHub и установка по кнопке с сохранением карт и схем
-- **Content Library** — каталог карт, схем и текстурпаков из отдельного репозитория: просмотр, скачивание и обновление
+- **Единое главное окно** — библиотека, настройки и встроенный редактор схем в одном окне
+- **Content Library** — каталог карт, схем и текстурпаков из отдельного репозитория в общей ленте с локальными файлами: просмотр, скачивание, обновление и сброс
 
 ---
 
@@ -37,7 +38,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.2.1.zip`.
+2. Распакуй `Logica-Sandbox-2.3.0.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -57,7 +58,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.2.1.jar
+# → target/Logica-Sandbox-2.3.0.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -102,8 +103,9 @@ mvn javafx:run
 
 Скорость задаётся в поле **SIM. SPEED** справа. Введи `-1` или `max`, чтобы убрать лимит TPS.
 
-В меню: двойной клик по карте — играть, `RMC` — переименовать или удалить. В библиотеке схем
-и скриптов `RMC` открывает контекстное меню; опасные действия требуют второго подтверждения.
+В главном окне (хабе): клик по карточке — детали справа, двойной клик — играть / открыть схему /
+скачать; `RMC` по карточке — быстрые действия. В библиотеке схем и скриптов `RMC` открывает
+контекстное меню; опасные действия (удаление, сброс) требуют второго подтверждения.
 
 ---
 
@@ -133,7 +135,8 @@ mvn javafx:run
 ## Интегральные схемы
 
 - Выдели область (`E` + перетаскивание) → `Ctrl+I` — создать схему из выделения.
-- `F4` — библиотека схем. Двойной клик берёт схему в руку, `RMC` — `PLACE / EDIT / DUPLICATE / DELETE`.
+- `F4` — библиотека схем в редакторе (встроенный редактор схем из главного окна умеет то же самое).
+  Двойной клик в `F4` берёт схему в руку, `RMC` — `PLACE / EDIT / DUPLICATE / DELETE`.
 - В руке: `LMC` / `V` — штамп; `Ctrl+D` / `Ctrl+A` — вращение; `Shift+W/A/S/D` — отражение;
   `D` / `Esc` — отмена.
 - Удалить установленную схему: `R` по любой клетке корпуса.
@@ -275,6 +278,8 @@ data/
 ├─ config.json          настройки
 ├─ help_text.txt        краткая шпаргалка (H)
 ├─ styles.css           CSS интерфейса
+├─ content-state.json   реестр установленного контента (обновления и сброс)
+├─ content-cache/       кэш каталога (index.json) и превью
 ├─ maps/                карты <Название>.logicmap
 ├─ circuits/            библиотека схем <Название>.logiccircuit
 ├─ scripts/             скрипты *.logicscript
@@ -302,13 +307,17 @@ Logica-Sandbox/
 │  ├─ audio/            AudioManager, WavNormalizer
 │  ├─ circuit/          CircuitDefinition, CircuitInstance, CircuitRuntime,
 │  │                    CircuitFactory, CircuitLibrary, CircuitRenderer, Port, Side
+│  ├─ content/          ContentCatalog, ContentItem, ContentService, ContentInstaller,
+│  │                    ContentState, ContentPreviewLoader, LibraryIndex, LibraryEntry,
+│  │                    LibraryPreviewRenderer
 │  ├─ core/             SimulationEngine, NativeCore, World, MapManager,
 │  │                    ScriptInterpreter, ScriptManager, UndoManager, Selection
 │  ├─ graphics/         GridRenderer, Camera, SpriteManager, SpriteCache,
 │  │                    MenuBackgroundRenderer, ColorConfig, TexturepackManager
-│  ├─ states/           MainState, MenuState, SettingsState, TexturepackState
-│  └─ ui/               BlockPalette, CircuitLibraryDialog, ScriptsDialog,
-│                       HelpDialog, TextEditorDialog, ContextMenuPopup, UiKit
+│  ├─ states/           MainState, HubState
+│  ├─ ui/               BlockPalette, CircuitLibraryDialog, ScriptsDialog,
+│  │                    HelpDialog, UpdateDialog, TextEditorDialog, ContextMenuPopup, UiKit
+│  └─ update/           UpdateService, UpdateInfo, ...
 ├─ src/main/resources/native/
 │  ├─ windows-x64/logiccore.dll
 │  └─ linux-x64/liblogiccore.so
@@ -323,11 +332,54 @@ Logica-Sandbox/
 
 ---
 
+## Главное окно (хаб)
+
+Главное окно приложения — единый **хаб** из трёх панелей: слева навигация и статус синхронизации,
+в центре лента карточек, справа детали выбранного элемента.
+
+- **Одна лента для локального и онлайн-контента.** Карты, схемы и текстурпаки из `data/` и из
+  каталога показываются вместе; тип виден по превью и цветной плашке. Порядок: сначала обновления,
+  затем установленные и локальные элементы, затем доступные онлайн; внутри групп — по алфавиту,
+  типы перемешаны.
+- **Быстрые фильтры.** Чипы типов в шапке (`ALL`, `MAPS`, `CIRCUITS`, `TEXTURE PACKS`) и поиск
+  работают вместе с разделами сайдбара `All items`, `My library`, `Updates`.
+- **Действия по месту.** Карты: `PLAY MAP`, `RENAME`, `DELETE`, `RESET TO REPOSITORY`,
+  `REPLACE WITH REPOSITORY`. Схемы: `OPEN IN EDITOR`, `DUPLICATE`, `DELETE`, сброс. Текстурпаки:
+  `APPLY TEXTURE PACK` / `ACTIVE TEXTURE PACK`, сброс. Доступное онлайн — `DOWNLOAD · размер`,
+  установленное с новой версией в каталоге — `UPDATE TO vN`. Создание новой карты — `+ NEW MAP`
+  в сайдбаре (форма открывается справа, без отдельного окна).
+- **Настройки — режим хаба.** Кнопка `SETTINGS` открывает секции `GAMEPLAY / VIDEO / AUDIO /
+  ADVANCED / UPDATES` в той же трёхпанельной рамке; справа — блок `ABOUT` с версией, активным
+  текстурпаком, палитрой, путём к `data/` и шпаргалкой по клавишам. `ESC` или `← BACK TO LIBRARY`
+  возвращают в библиотеку.
+- **Встроенный редактор схем.** Кнопка `OPEN IN EDITOR` (или двойной клик по схеме) открывает
+  библиотеку и мастер схем прямо в окне хаба; `← BACK TO HUB` или `ESC` возвращают в библиотеку
+  с обновлённым списком. В редакторе карты по `F4` по-прежнему доступен отдельный диалог
+  с размещением схемы (`PLACE`).
+- **Живая смена темы.** `APPLY TEXTURE PACK` сразу перекрашивает всё окно, пересобирает стили
+  и сохраняет выбор, поиск и прокрутку.
+- **Обновления и справка.** Если есть новый релиз, в сайдбаре появляется кнопка `UPDATE x.y.z`;
+  `HELP` и `H` открывают справку, `F5` обновляет каталог, `Ctrl+F` — поиск.
+
+---
+
 ## Content Library
 
-В приложении есть менеджер загрузок: кнопка **CONTENT LIBRARY** в главном меню открывает раздел карт, **GET MORE CIRCUITS** в библиотеке схем — раздел схем, **GET MORE PACKS** на экране текстурпаков — раздел паков (а также **CONTENT LIBRARY** в настройках). Каталог карт, схем и текстурпаков живёт в отдельном репозитории [DaHataaa/Logica-Sandbox-Content](https://github.com/DaHataaa/Logica-Sandbox-Content): приложение читает `index.json`, проверяет SHA-256, сохраняет карты в `data/maps/`, схемы в `data/circuits/`, паки в `data/texturepacks/` и не перезаписывает пользовательские файлы без подтверждения. Без сети используется кэш `data/content-cache/index.json`.
+Каталог карт, схем и текстурпаков живёт в отдельном репозитории
+[DaHataaa/Logica-Sandbox-Content](https://github.com/DaHataaa/Logica-Sandbox-Content): приложение
+читает `index.json`, проверяет размер и SHA-256, сохраняет карты в `data/maps/`, схемы в
+`data/circuits/`, паки в `data/texturepacks/` и не перезаписывает пользовательские файлы без
+подтверждения (диалог `REPLACE / KEEP BOTH / CANCEL`). Без сети используется кэш
+`data/content-cache/index.json`, а локальные элементы продолжают работать.
 
-У каждой карты, схемы и текстурпака есть превью: карточки и панель деталей показывают миниатюру микросхемы или схемы, а для текстурпака — все 10 спрайтов в его цветах и полную палитру. Превью кэшируются в `data/content-cache/previews/`.
+- **Превью.** Для элементов каталога превью загружаются и кэшируются в `data/content-cache/previews/`.
+  Для локальных карт, схем и паков превью рисуется на лету (карта — по клеткам `.logicmap`, схема —
+  через `CircuitRenderer`, пак — все его PNG-спрайты и палитра) и кешируется по времени изменения.
+- **Текстурпаки.** Карточка и панель деталей показывают **все** PNG-спрайты пака (включая
+  дополнительные, например `powalt`) в его цветах и **все** цвета из `colors.json`.
+- **Реестр.** Что установлено, из какого каталога и с какой версией, хранится в
+  `data/content-state.json`; локальные изменения определяются по SHA-256, `RESET TO REPOSITORY`
+  возвращает версию из каталога, `UPDATE` обновляет установленное.
 
 ---
 
@@ -337,7 +389,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.2.1.jar
+# → target/Logica-Sandbox-2.3.0.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -380,14 +432,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.2.1.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.3.0.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.2.1 `
+  --app-version 2.3.0 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.2.1.jar `
+  --main-jar Logica-Sandbox-2.3.0.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

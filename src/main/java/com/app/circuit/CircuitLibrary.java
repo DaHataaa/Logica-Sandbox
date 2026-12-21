@@ -159,6 +159,12 @@ public final class CircuitLibrary {
         return null;
     }
 
+    /** Путь к файлу схемы по её id (null, если файл не найден). */
+    public static Path fileOf(String id) {
+        if (id == null || id.isEmpty()) return null;
+        return findFileById(id);
+    }
+
     public static boolean save(CircuitDefinition def) {
         if (def == null) return false;
         if (def.id == null || def.id.isEmpty()) def.id = newId();

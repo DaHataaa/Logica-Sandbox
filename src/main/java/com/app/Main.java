@@ -2,7 +2,7 @@ package com.app;
 
 import com.app.audio.AudioManager;
 import com.app.graphics.SpriteManager;
-import com.app.states.MenuState;
+import com.app.states.HubState;
 import javafx.animation.AnimationTimer;
 import javafx.application.Application;
 import javafx.scene.Parent;
@@ -25,7 +25,7 @@ public class Main extends Application {
         SpriteManager.getInstance();
         StyleManager.generateCSS();
 
-        masterState = new MasterState(new MenuState());
+        masterState = new MasterState(new HubState());
         currentRoot = masterState.getRoot();
 
         scene = new Scene(currentRoot, config.getWindowWidth(), config.getWindowHeight());

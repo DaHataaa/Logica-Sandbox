@@ -2299,7 +2299,7 @@ public class MainState implements State {
                     cancelScriptCountdown(false);
                     return;
                 }
-                nextState = new MenuState();
+                nextState = new HubState();
                 break;
 
             case H:

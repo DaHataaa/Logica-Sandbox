@@ -17,6 +17,8 @@ import javafx.geometry.Pos;
 import javafx.geometry.VPos;
 import javafx.scene.Cursor;
 import javafx.scene.Node;
+import javafx.event.EventTarget;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
@@ -50,6 +52,7 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -101,7 +104,9 @@ public class CircuitLibraryDialog {
     private static final double LAYER_COLUMN_WIDTH = 214;
 
     private final ColorConfig colors;
-    private final Stage stage = new Stage();
+    private Stage stage; // только для отдельного окна (F4 из редактора); null во встроенном режиме
+    private boolean embedded = false;
+    private Runnable onCloseCallback = null;
     private final CircuitDefinition snapshotDraft;
     private final boolean startCreate;
     private final String initialMessage;
@@ -310,28 +315,92 @@ public class CircuitLibraryDialog {
         return d.result;
     }
 
+    /** Встроенная версия для хаба: без собственного окна, закрывается через onClose. */
+    public static CircuitLibraryDialog createEmbedded(CircuitDefinition snapshotDraft, Runnable onClose) {
+        CircuitLibraryDialog d = new CircuitLibraryDialog(snapshotDraft, false, null, false);
+        d.buildUi(null, true, onClose);
+        return d;
+    }
+
+    public Parent getRoot() {
+        return rootStack;
+    }
+
+    public CircuitDefinition selectedCircuit() {
+        return selected;
+    }
+
+    /** Выбрать схему по id (если есть в библиотеке). */
+    public void selectCircuit(String id) {
+        if (id == null || id.isEmpty()) return;
+        for (CircuitDefinition d : library) {
+            if (id.equals(d.id)) {
+                if (mode == Mode.EDIT) exitEditMode();
+                selectDef(d);
+                return;
+            }
+        }
+    }
+
+    /** Закрыть окно/встроенный редактор (с проверкой несохранённых правок). */
+    public void requestClose() {
+        if (mode == Mode.EDIT) guardUnsaved(this::doClose);
+        else doClose();
+    }
+
+    private void doClose() {
+        if (stage != null) {
+            stage.setOnCloseRequest(null);
+            stage.close();
+        } else if (onCloseCallback != null) {
+            Runnable r = onCloseCallback;
+            onCloseCallback = null;
+            r.run();
+        }
+    }
+
+    private Window ownerWindow() {
+        if (stage != null) return stage;
+        Scene sc = rootStack == null ? null : rootStack.getScene();
+        return sc == null ? null : sc.getWindow();
+    }
+
+    private Scene rootScene() {
+        return rootStack == null ? null : rootStack.getScene();
+    }
+
     // ============================================================
     // Построение окна
     // ============================================================
 
     private void build(Stage owner) {
-        stage.initModality(Modality.APPLICATION_MODAL);
-        if (owner != null) stage.initOwner(owner);
-        stage.setTitle("Circuits — Logica-Sandbox");
-        stage.setResizable(false);
-        stage.setOnCloseRequest(e -> {
-            if (mode == Mode.EDIT && isDirty()) {
-                e.consume();
-                guardUnsaved(this::forceClose);
-            }
-        });
+        buildUi(owner, false, null);
+    }
+
+    private void buildUi(Stage owner, boolean embed, Runnable onClose) {
+        this.embedded = embed;
+        this.onCloseCallback = onClose;
+        if (!embed) {
+            stage = new Stage();
+            stage.initModality(Modality.APPLICATION_MODAL);
+            if (owner != null) stage.initOwner(owner);
+            stage.setTitle("Circuits — Logica-Sandbox");
+            stage.setResizable(false);
+            stage.setOnCloseRequest(e -> {
+                if (mode == Mode.EDIT && isDirty()) {
+                    e.consume();
+                    guardUnsaved(this::forceClose);
+                }
+            });
+        }
 
         library.clear();
         library.addAll(CircuitLibrary.loadAll());
 
         basePane = new BorderPane();
         basePane.setStyle("-fx-background-color: " + colors.getBackground() + ";");
-        basePane.setTop(UiKit.titleBar("CIRCUIT LIBRARY",
+        basePane.setTop(embed ? buildEmbeddedTitleBar()
+                : UiKit.titleBar("CIRCUIT LIBRARY",
                 "Compact integrated circuits — reusable snapshots of world areas", colors));
         basePane.setCenter(new HBox(buildLeftPanel(), buildRightPanel()));
         basePane.setBottom(buildStatusBar());
@@ -351,11 +420,18 @@ public class CircuitLibraryDialog {
             }
         });
 
-        Scene scene = new Scene(rootStack, 1560, 920);
-        AudioManager.installButtonSound(scene);
-        scene.addEventFilter(KeyEvent.KEY_PRESSED, this::onSceneKeyPressed);
-        scene.addEventFilter(KeyEvent.KEY_RELEASED, this::onSceneKeyReleased);
-        scene.addEventFilter(MouseEvent.MOUSE_MOVED, e -> {
+        EventTarget target;
+        if (!embed) {
+            Scene scene = new Scene(rootStack, 1560, 920);
+            AudioManager.installButtonSound(scene);
+            target = scene;
+            stage.setScene(scene);
+        } else {
+            target = rootStack;
+        }
+        target.addEventFilter(KeyEvent.KEY_PRESSED, this::onSceneKeyPressed);
+        target.addEventFilter(KeyEvent.KEY_RELEASED, this::onSceneKeyReleased);
+        target.addEventFilter(MouseEvent.MOUSE_MOVED, e -> {
             lastSceneX = e.getSceneX();
             lastSceneY = e.getSceneY();
             if (mode == Mode.EDIT) {
@@ -363,7 +439,7 @@ public class CircuitLibraryDialog {
                 redrawOverlay();
             }
         });
-        scene.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> {
+        target.addEventFilter(MouseEvent.MOUSE_DRAGGED, e -> {
             lastSceneX = e.getSceneX();
             lastSceneY = e.getSceneY();
             if (mode == Mode.EDIT) {
@@ -374,7 +450,6 @@ public class CircuitLibraryDialog {
                 }
             }
         });
-        stage.setScene(scene);
 
         if (!library.isEmpty()) selected = library.get(0);
         setMode(Mode.VIEW);
@@ -388,12 +463,28 @@ public class CircuitLibraryDialog {
             setStatus(initialMessage, initialError);
         }
 
-        stage.centerOnScreen();
+        if (!embed) stage.centerOnScreen();
         Platform.runLater(() -> {
             redrawPreview();
             redrawSchematic();
             redrawOverlay();
+            if (embed && previewCanvas != null) previewCanvas.requestFocus();
         });
+    }
+
+    private HBox buildEmbeddedTitleBar() {
+        Button back = UiKit.button("\u2190 BACK TO HUB", colors, UiKit.ButtonKind.SECONDARY);
+        back.setOnAction(e -> requestClose());
+        Label t = UiKit.label("CIRCUIT LIBRARY", Color.web(colors.getGrid()), 26, true);
+        Label s = UiKit.label("Embedded circuit editor — reusable snapshots of world areas",
+                Color.web(colors.getGrid(), 0.6), 12, false);
+        VBox box = new VBox(2, t, s);
+        HBox bar = new HBox(14, back, box, UiKit.spacer());
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setPadding(new Insets(14, 22, 12, 22));
+        bar.setStyle("-fx-background-color: " + colors.getBackground() + ";"
+                + "-fx-border-color: " + colors.getGrid() + "; -fx-border-width: 0 0 2 0;");
+        return bar;
     }
 
     private VBox buildLeftPanel() {
@@ -423,49 +514,20 @@ public class CircuitLibraryDialog {
             }
         });
 
-        Button getMoreBtn = UiKit.smallButton("GET MORE CIRCUITS", colors, UiKit.ButtonKind.SECONDARY);
-        getMoreBtn.setMaxWidth(Double.MAX_VALUE);
-        getMoreBtn.setTooltip(new Tooltip("Browse and download circuits from the content repository"));
-        getMoreBtn.setOnAction(e -> inViewMode(this::openContentManagerForCircuits));
-
-        Label hint = UiKit.label("Right-click - actions\nDouble-click - place",
+        Label hint = UiKit.label(embedded
+                        ? "Right-click - actions\nDouble-click - edit circuit"
+                        : "Right-click - actions\nDouble-click - place",
                 Color.web(colors.getGrid(), 0.58), 11, false);
         hint.setWrapText(true);
         hint.setLineSpacing(2);
         hint.setPadding(new Insets(2, 2, 0, 2));
 
-        left.getChildren().addAll(searchField, getMoreBtn, listScroll, hint);
+        left.getChildren().addAll(searchField, listScroll, hint);
         return left;
     }
 
-    private void openContentManagerForCircuits() {
-        ContentManagerDialog.Result res = ContentManagerDialog.show(stage, ContentManagerDialog.Filter.CIRCUITS);
-        if (res == null) return;
-        library.clear();
-        library.addAll(CircuitLibrary.loadAll());
-        CircuitDefinition keep = null;
-        if (res.lastInstalled != null && res.lastInstalled.kind == com.app.content.ContentItem.Kind.CIRCUIT) {
-            for (CircuitDefinition d : library) {
-                if (d.name != null && d.name.equalsIgnoreCase(res.lastInstalled.name)) { keep = d; break; }
-            }
-        }
-        if (keep == null && selected != null) {
-            for (CircuitDefinition d : library) {
-                if (d.id != null && d.id.equals(selected.id)) { keep = d; break; }
-            }
-        }
-        selected = keep != null ? keep : (library.isEmpty() ? null : library.get(0));
-        refreshViewTexts();
-        refreshList();
-        redrawPreview();
-        redrawOverlay();
-        if (res.installedAny && res.lastInstalled != null
-                && res.lastInstalled.kind == com.app.content.ContentItem.Kind.CIRCUIT) {
-            setStatus("Installed \"" + res.lastInstalled.displayTitle() + "\" from Content Library.", false);
-        }
-    }
-
     private void showLibraryEmptyMenu(double screenX, double screenY) {
+        if (embedded) return;
         List<ContextMenuPopup.Item> items = new ArrayList<>();
         if (snapshotDraft != null) {
             items.add(new ContextMenuPopup.Item("NEW FROM SELECTION",
@@ -474,7 +536,8 @@ public class CircuitLibraryDialog {
             items.add(ContextMenuPopup.Item.info("NEW FROM SELECTION"));
             items.add(new ContextMenuPopup.Item("Select an area in the editor first (E + drag)", null, false));
         }
-        ContextMenuPopup.show(stage, screenX, screenY, items);
+        Window ow = ownerWindow();
+        if (ow != null) ContextMenuPopup.show(ow, screenX, screenY, items);
     }
 
     /** Выполнить действие в режиме просмотра; из редактора — с проверкой несохранённых правок. */
@@ -583,7 +646,9 @@ public class CircuitLibraryDialog {
         viewMetaLabel = UiKit.label("", Color.web(colors.getGrid(), 0.66), 12, true);
         viewTitleLabel.setWrapText(true);
         viewTitleLabel.setMaxWidth(FIELD_WIDTH);
-        Label hint = UiKit.label("Double-click — place   ·   Right-click — edit, duplicate, delete",
+        Label hint = UiKit.label(embedded
+                        ? "Double-click — edit circuit   ·   Right-click — edit, duplicate, delete"
+                        : "Double-click — place   ·   Right-click — edit, duplicate, delete",
                 Color.web(colors.getGrid(), 0.58), 11.5, false);
         hint.setWrapText(true);
         hint.setMaxWidth(FIELD_WIDTH);
@@ -794,8 +859,7 @@ public class CircuitLibraryDialog {
     }
 
     private void forceClose() {
-        stage.setOnCloseRequest(null);
-        stage.close();
+        doClose();
     }
 
     private boolean isDirty() {
@@ -812,7 +876,8 @@ public class CircuitLibraryDialog {
         ButtonType discard = new ButtonType("DISCARD", ButtonBar.ButtonData.NO);
         ButtonType cancel = new ButtonType("CANCEL", ButtonBar.ButtonData.CANCEL_CLOSE);
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION, "", save, discard, cancel);
-        alert.initOwner(stage);
+        Window ow = ownerWindow();
+        if (ow != null) alert.initOwner(ow);
         alert.initModality(Modality.APPLICATION_MODAL);
         alert.setTitle("Unsaved changes");
         alert.setHeaderText("Save changes to \"" + displayEditName() + "\"?");
@@ -905,7 +970,9 @@ public class CircuitLibraryDialog {
         row.setPadding(new Insets(6, 8, 6, 6));
         row.setUserData(d);
         applyRowStyle(row, isSelected, false);
-        Tooltip.install(row, new Tooltip("Double-click — place\nRight-click — edit, duplicate, delete"));
+        Tooltip.install(row, new Tooltip(embedded
+                ? "Double-click — edit circuit\nRight-click — edit, duplicate, delete"
+                : "Double-click — place\nRight-click — edit, duplicate, delete"));
 
         row.setOnMouseEntered(e -> {
             applyRowStyle(row, isRowSelected(d), true);
@@ -948,19 +1015,29 @@ public class CircuitLibraryDialog {
         String nm = d.name == null || d.name.isEmpty() ? "UNTITLED" : d.name;
         List<ContextMenuPopup.Item> items = new ArrayList<>();
         items.add(ContextMenuPopup.Item.info(nm.toUpperCase(Locale.ROOT)));
-        items.add(new ContextMenuPopup.Item("PLACE", () -> inViewMode(() -> placeDef(d))));
-        items.add(new ContextMenuPopup.Item("EDIT", () -> editDef(d)));
-        items.add(new ContextMenuPopup.Item("DUPLICATE", () -> inViewMode(() -> duplicateDef(d))));
+        if (embedded) {
+            items.add(new ContextMenuPopup.Item("EDIT", () -> editDef(d)));
+            items.add(new ContextMenuPopup.Item("DUPLICATE", () -> inViewMode(() -> duplicateDef(d))));
+        } else {
+            items.add(new ContextMenuPopup.Item("PLACE", () -> inViewMode(() -> placeDef(d))));
+            items.add(new ContextMenuPopup.Item("EDIT", () -> editDef(d)));
+            items.add(new ContextMenuPopup.Item("DUPLICATE", () -> inViewMode(() -> duplicateDef(d))));
+        }
         items.add(new ContextMenuPopup.Item("", null, false));
         items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> inViewMode(() -> deleteCircuit(d))));
-        ContextMenuPopup.show(stage, screenX, screenY, items);
+        Window ow = ownerWindow();
+        if (ow != null) ContextMenuPopup.show(ow, screenX, screenY, items);
     }
 
     private void placeDef(CircuitDefinition d) {
         if (d == null || mode != Mode.VIEW) return;
+        if (embedded) {
+            editDef(d);
+            return;
+        }
         selected = d;
         result = new Result(d);
-        stage.close();
+        doClose();
     }
 
     private void editDef(CircuitDefinition d) {
@@ -1382,7 +1459,8 @@ public class CircuitLibraryDialog {
                 items.add(new ContextMenuPopup.Item("INCLUDE IN LOGIC  (E)", () -> includeLayer(index)));
             }
         }
-        ContextMenuPopup.show(stage, screenX, screenY, items);
+        Window ow = ownerWindow();
+        if (ow != null) ContextMenuPopup.show(ow, screenX, screenY, items);
     }
 
     /** E по наведённой карточке: слой начинает участвовать в логике схемы. */
@@ -1683,7 +1761,7 @@ public class CircuitLibraryDialog {
     // ============================================================
 
     private boolean isTextInputFocused() {
-        Scene sc = stage.getScene();
+        Scene sc = rootScene();
         return sc != null && sc.getFocusOwner() instanceof javafx.scene.control.TextInputControl;
     }
 
@@ -1693,7 +1771,7 @@ public class CircuitLibraryDialog {
 
         if (mode != Mode.EDIT) {
             if (code == KeyCode.ESCAPE) {
-                guardUnsaved(this::forceClose);
+                requestClose();
                 e.consume();
             }
             return;
@@ -2682,7 +2760,10 @@ public class CircuitLibraryDialog {
                 redrawOverlay();
             }));
         }
-        if (!items.isEmpty()) ContextMenuPopup.show(stage, screenX, screenY, items);
+        if (!items.isEmpty()) {
+            Window ow = ownerWindow();
+            if (ow != null) ContextMenuPopup.show(ow, screenX, screenY, items);
+        }
     }
 
     private void handlePortDragMove(double x, double y) {
@@ -2982,8 +3063,9 @@ public class CircuitLibraryDialog {
                 updateSelectionUi();
             }
             Platform.runLater(() -> {
-                if (stage.getScene() == null) return;
-                Node cur = stage.getScene().getFocusOwner();
+                Scene sc = rootScene();
+                if (sc == null) return;
+                Node cur = sc.getFocusOwner();
                 if (cur == null || cur == f) schematicCanvas.requestFocus();
             });
         }
@@ -3335,7 +3417,8 @@ public class CircuitLibraryDialog {
             items.add(new ContextMenuPopup.Item("SET AS OUT  (O)", () -> assignSelection(Port.Kind.OUT)));
             items.add(ContextMenuPopup.Item.confirm("CLEAR PORTS  (R)", "CONFIRM CLEAR PORTS?",
                     this::clearSelectedPorts));
-            ContextMenuPopup.show(stage, e.getScreenX(), e.getScreenY(), items);
+            Window ow = ownerWindow();
+            if (ow != null) ContextMenuPopup.show(ow, e.getScreenX(), e.getScreenY(), items);
             return;
         }
         List<ContextMenuPopup.Item> items = new ArrayList<>();
@@ -3356,7 +3439,8 @@ public class CircuitLibraryDialog {
             items.add(new ContextMenuPopup.Item("SET AS IN", () -> applyKindToCells(java.util.Collections.singletonList(idx), Port.Kind.IN, false)));
             items.add(new ContextMenuPopup.Item("SET AS OUT", () -> applyKindToCells(java.util.Collections.singletonList(idx), Port.Kind.OUT, false)));
         }
-        ContextMenuPopup.show(stage, e.getScreenX(), e.getScreenY(), items);
+        Window ow = ownerWindow();
+        if (ow != null) ContextMenuPopup.show(ow, e.getScreenX(), e.getScreenY(), items);
     }
 
     // ============================================================

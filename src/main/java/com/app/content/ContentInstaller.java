@@ -77,14 +77,32 @@ public final class ContentInstaller {
         }
 
         notify(listener, 0.0, "Starting...");
+        installTarget(item, targetFile, listener);
+        state.markInstalled(item, targetFile);
+        notify(listener, 1.0, "Installed");
+        return new Result(targetFile, "Installed " + item.displayTitle());
+    }
+
+    /** Принудительно заменяет локальную копию версией из каталога (сброс локальных изменений). */
+    public static Result resetToRepository(ContentItem item, ProgressListener listener) throws Exception {
+        if (item == null) throw new IOException("No item selected.");
+        ContentState state = ContentState.get();
+        ContentState.Conflict conflict = state.checkConflict(item);
+        String targetFile = conflict.existingLocalFile.isEmpty()
+                ? ContentState.defaultLocalFile(item) : conflict.existingLocalFile;
+        notify(listener, 0.0, "Starting...");
+        installTarget(item, targetFile, listener);
+        state.markInstalled(item, targetFile);
+        notify(listener, 1.0, "Installed");
+        return new Result(targetFile, "Restored " + item.displayTitle());
+    }
+
+    private static void installTarget(ContentItem item, String targetFile, ProgressListener listener) throws Exception {
         if (item.kind == ContentItem.Kind.TEXTUREPACK) {
             installTexturePack(item, targetFile, listener);
         } else {
             installSingleFile(item, targetFile, listener);
         }
-        state.markInstalled(item, targetFile);
-        notify(listener, 1.0, "Installed");
-        return new Result(targetFile, "Installed " + item.displayTitle());
     }
 
     private static void installSingleFile(ContentItem item, String targetFile, ProgressListener listener) throws Exception {
