@@ -253,51 +253,55 @@ public final class LibraryPreviewRenderer {
     private static void drawPack(GraphicsContext gc, Path dir, Map<String, String> colors, List<String> sprites) throws Exception {
         Color bg = parseColor(colors.get("background"), Color.WHITE);
         Color grid = parseColor(colors.get("grid"), Color.BLACK);
-        // Фон и сетка в цветах пака (как клетки в редакторе)
-        gc.setFill(bg);
-        gc.fillRect(0, 0, W, H);
-        double cellSize = 32;
-        gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.45));
-        gc.setLineWidth(1.4);
-        for (double x = cellSize; x < W; x += cellSize) gc.strokeLine(x, 0, x, H);
-        for (double y = cellSize; y < H; y += cellSize) gc.strokeLine(0, y, W, y);
-
-        // Все блоки пака в одну линию прямо на сетке, без отдельных подписей и палитры
         List<String> sprs = sprites == null || sprites.isEmpty()
                 ? java.util.Arrays.asList(ContentInstaller.REQUIRED_SPRITES) : sprites;
         int n = Math.max(1, sprs.size());
-        double gap = n <= 10 ? 10 : 6;
-        double tile = (W - 48 - (n - 1) * gap) / n;
-        if (tile < 16) {
-            gap = 3;
-            tile = (W - 24 - (n - 1) * gap) / n;
-        }
-        tile = Math.max(10, Math.floor(tile));
-        if (tile > cellSize * 3) tile = cellSize * 3;
-        double totalW = n * tile + (n - 1) * gap;
-        double startX = (W - totalW) / 2.0;
-        double y = Math.floor((H - tile) / 2.0);
+
+        // Все блоки — вплотную друг к другу в один ряд, каждый занимает клетку сетки (как на поле редактора)
+        int cell = (int) Math.floor((W - 32.0) / n);
+        cell = Math.min(cell, 96);
+        cell = Math.max(cell, 16);
+        if (cell * n > W - 16) cell = Math.max(8, (W - 16) / n);
+        int totalW = cell * n;
+        int startX = (W - totalW) / 2;
+        int startY = (H - cell) / 2;
+
+        gc.setFill(bg);
+        gc.fillRect(0, 0, W, H);
+
+        // Сетка с шагом в клетку блока; линии проходят ровно по границам клеток ряда
+        int gx0 = ((startX % cell) + cell) % cell;
+        int gy0 = ((startY % cell) + cell) % cell;
+        Color gridLine = Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.45);
+        gc.setStroke(gridLine);
+        gc.setLineWidth(1.2);
+        for (double x = gx0; x < W; x += cell) gc.strokeLine(x, 0, x, H);
+        for (double y = gy0; y < H; y += cell) gc.strokeLine(0, y, W, y);
+
+        // Блоки в клетках: без отдельных подложек и зазоров — просто блоки на сетке
         gc.setImageSmoothing(false);
-        for (int i = 0; i < sprs.size(); i++) {
+        for (int i = 0; i < n; i++) {
+            int x = startX + i * cell;
+            int y = startY;
             String spr = sprs.get(i);
-            double x = Math.floor(startX + i * (tile + gap));
-            // лёгкая подложка-клетка, чтобы блок читался на любом фоне
-            Color plate = bg.interpolate(grid, 0.07);
-            gc.setFill(plate);
-            gc.fillRoundRect(x, y, tile, tile, 8, 8);
-            gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.55));
-            gc.setLineWidth(1.4);
-            gc.strokeRoundRect(x + 0.7, y + 0.7, tile - 1.4, tile - 1.4, 8, 8);
+            gc.setFill(bg);
+            gc.fillRect(x, y, cell, cell);
             Path sp = dir.resolve(spr + ".png");
             if (Files.isRegularFile(sp)) {
                 Color tint = parseColor(colors.get(spr), grid);
                 WritableImage img = tintedSprite(sp, tint);
                 if (img != null) {
-                    double inset = Math.max(5, tile * 0.14);
-                    gc.drawImage(img, x + inset, y + inset, tile - inset * 2, tile - inset * 2);
+                    double inset = Math.max(3, cell * 0.07);
+                    gc.drawImage(img, x + inset, y + inset, cell - inset * 2, cell - inset * 2);
                 }
             }
         }
+
+        // Линии сетки поверх границ клеток, чтобы блоки читались как часть поля
+        gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.62));
+        gc.setLineWidth(1.3);
+        for (double x = gx0; x < W; x += cell) gc.strokeLine(x, 0, x, H);
+        for (double y = gy0; y < H; y += cell) gc.strokeLine(0, y, W, y);
     }
 
     private static Color parseColor(String hex, Color fallback) {

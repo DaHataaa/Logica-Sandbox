@@ -2935,12 +2935,12 @@ public class HubState implements State {
         Color pgrid = parseColor(e.packColors.get("grid"), grid);
         Color tint = parseColor(e.packColors.get(sprite), grid);
         gc.setFill(pbg);
-        gc.fillRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
-        gc.setStroke(Color.color(pgrid.getRed(), pgrid.getGreen(), pgrid.getBlue(), 0.35));
-        gc.setLineWidth(1);
-        gc.strokeRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
+        gc.fillRect(0, 0, size, size);
+        gc.setStroke(Color.color(pgrid.getRed(), pgrid.getGreen(), pgrid.getBlue(), 0.45));
+        gc.setLineWidth(1.2);
+        gc.strokeRect(0.6, 0.6, size - 1.2, size - 1.2);
         gc.setFill(Color.color(tint.getRed(), tint.getGreen(), tint.getBlue(), 0.65));
-        gc.fillRoundRect(size * 0.32, size * 0.32, size * 0.36, size * 0.36, 4, 4);
+        gc.fillRect(size * 0.32, size * 0.32, size * 0.36, size * 0.36);
     }
 
     private void drawSpriteTile(Canvas c, Image img, LibraryEntry e, String sprite) {
@@ -2952,14 +2952,11 @@ public class HubState implements State {
         Color pgrid = parseColor(e.packColors.get("grid"), grid);
         Color tint = parseColor(e.packColors.get(sprite), grid);
         gc.setFill(pbg);
-        gc.fillRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
-        gc.setStroke(Color.color(pgrid.getRed(), pgrid.getGreen(), pgrid.getBlue(), 0.35));
-        gc.setLineWidth(1);
-        gc.strokeRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
+        gc.fillRect(0, 0, size, size);
         PixelReader pr = img.getPixelReader();
         int iw = (int) img.getWidth(), ih = (int) img.getHeight();
         if (pr == null || iw <= 0 || ih <= 0) return;
-        double inset = 5, avail = size - inset * 2;
+        double inset = 4, avail = size - inset * 2;
         for (int y = 0; y < ih; y++) {
             for (int x = 0; x < iw; x++) {
                 int argb = pr.getArgb(x, y);
@@ -2980,6 +2977,9 @@ public class HubState implements State {
                 gc.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0);
             }
         }
+        gc.setStroke(Color.color(pgrid.getRed(), pgrid.getGreen(), pgrid.getBlue(), 0.45));
+        gc.setLineWidth(1.2);
+        gc.strokeRect(0.6, 0.6, size - 1.2, size - 1.2);
     }
 
     private FlowPane buildPaletteGrid(LibraryEntry e) {
