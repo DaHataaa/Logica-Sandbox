@@ -2593,13 +2593,13 @@ public class CircuitLibraryDialog {
             double y1 = pvOffY + minOy * pvCell, y2 = pvOffY + (maxOy + 1) * pvCell;
             double rx1, ry1, rx2, ry2;
             if (side == Side.TOP) {
-                rx1 = x1; rx2 = x2; ry1 = pvOffY + pvCell * 0.8; ry2 = pvOffY + pvCell * 2.4;
+                rx1 = x1; rx2 = x2; ry1 = pvOffY + pvCell * 0.15; ry2 = pvOffY + pvCell * 1.30;
             } else if (side == Side.BOTTOM) {
-                rx1 = x1; rx2 = x2; ry1 = pvOffY + (dh - 2.4) * pvCell; ry2 = pvOffY + (dh - 0.8) * pvCell;
+                rx1 = x1; rx2 = x2; ry1 = pvOffY + (dh - 1.30) * pvCell; ry2 = pvOffY + (dh - 0.15) * pvCell;
             } else if (side == Side.LEFT) {
-                ry1 = y1; ry2 = y2; rx1 = pvOffX + pvCell * 0.8; rx2 = pvOffX + pvCell * 2.4;
+                ry1 = y1; ry2 = y2; rx1 = pvOffX + pvCell * 0.15; rx2 = pvOffX + pvCell * 1.30;
             } else {
-                ry1 = y1; ry2 = y2; rx1 = pvOffX + (dw - 2.4) * pvCell; rx2 = pvOffX + (dw - 0.8) * pvCell;
+                ry1 = y1; ry2 = y2; rx1 = pvOffX + (dw - 1.30) * pvCell; rx2 = pvOffX + (dw - 0.15) * pvCell;
             }
             if (x >= rx1 && x <= rx2 && y >= ry1 && y <= ry2) {
                 Port p = g.ports.get(0);

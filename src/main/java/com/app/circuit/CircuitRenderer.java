@@ -12,8 +12,11 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -269,71 +272,149 @@ public final class CircuitRenderer {
         }
     }
 
+    /** Геометрия одной шины на конкретной стороне блока (координаты — в клетках). */
+    private static final class BusGeom {
+        final CircuitBuses.Group group;
+        final Side side;
+        final double a1, a2; // диапазон вдоль стороны
+        double trimLo = 0.16, trimHi = 0.16; // отступы от краёв, чтобы соседние шины не сливались
+
+        BusGeom(CircuitBuses.Group group, Side side, double a1, double a2) {
+            this.group = group;
+            this.side = side;
+            this.a1 = a1;
+            this.a2 = a2;
+        }
+    }
+
     private static void drawBusLabels(GraphicsContext gc, Colors colors, CircuitDefinition def,
                                       int r, boolean mirrored, double originX, double originY,
                                       double cellSize, int fw, int fh, int defW, int defH) {
         if (def.ports == null || def.ports.isEmpty()) return;
-        Color busColor = Color.web(colors.raw.getArrow(), 0.55);
+        Color busColor = Color.web(colors.raw.getArrow(), 0.62);
+
+        // Собираем геометрию шин; одна шина может теоретически занимать несколько сторон.
+        List<BusGeom> geoms = new ArrayList<>();
         for (CircuitBuses.Group g : CircuitBuses.groupsOf(def.ports)) {
             if (g.ports == null || g.ports.isEmpty()) continue;
-            int minOx = Integer.MAX_VALUE, maxOx = Integer.MIN_VALUE;
-            int minOy = Integer.MAX_VALUE, maxOy = Integer.MIN_VALUE;
-            Side side = null;
-            for (Port p : g.ports) {
-                if (side == null) side = p.side;
-                int bx = def.portBlockX(p);
-                int by = def.portBlockY(p);
-                int ox = CircuitInstance.orientCellX(bx, by, defW, defH, r, mirrored);
-                int oy = CircuitInstance.orientCellY(bx, by, defW, defH, r, mirrored);
-                if (ox < minOx) minOx = ox;
-                if (ox > maxOx) maxOx = ox;
-                if (oy < minOy) minOy = oy;
-                if (oy > maxOy) maxOy = oy;
+            for (Side side : Side.values()) {
+                int minOx = Integer.MAX_VALUE, maxOx = Integer.MIN_VALUE;
+                int minOy = Integer.MAX_VALUE, maxOy = Integer.MIN_VALUE;
+                boolean any = false;
+                for (Port p : g.ports) {
+                    if (p.side != side) continue;
+                    any = true;
+                    int bx = def.portBlockX(p);
+                    int by = def.portBlockY(p);
+                    int ox = CircuitInstance.orientCellX(bx, by, defW, defH, r, mirrored);
+                    int oy = CircuitInstance.orientCellY(bx, by, defW, defH, r, mirrored);
+                    if (ox < minOx) minOx = ox;
+                    if (ox > maxOx) maxOx = ox;
+                    if (oy < minOy) minOy = oy;
+                    if (oy > maxOy) maxOy = oy;
+                }
+                if (!any) continue;
+                Side ws = CircuitInstance.orientSide(side, r, mirrored);
+                boolean horizontal = ws == Side.TOP || ws == Side.BOTTOM;
+                double a1 = horizontal ? minOx : minOy;
+                double a2 = (horizontal ? maxOx : maxOy) + 1.0;
+                geoms.add(new BusGeom(g, ws, a1, a2));
             }
-            if (side == null) continue;
-            Side ws = CircuitInstance.orientSide(side, r, mirrored);
-            double x1 = originX + minOx * cellSize;
-            double x2 = originX + (maxOx + 1) * cellSize;
-            double y1 = originY + minOy * cellSize;
-            double y2 = originY + (maxOy + 1) * cellSize;
+        }
+        if (geoms.isEmpty()) return;
 
-            // Скобка шины вдоль внутреннего края рамки.
+        // Если рядом на одной стороне есть ещё одна шина — раздвигаем скобки и подписи,
+        // чтобы между ними оставался явный визуальный зазор с разделительными штрихами.
+        for (Side ws : Side.values()) {
+            List<BusGeom> list = new ArrayList<>();
+            for (BusGeom x : geoms) if (x.side == ws) list.add(x);
+            if (list.size() < 2) continue;
+            list.sort(Comparator.comparingDouble(x -> x.a1));
+            for (int i = 0; i < list.size(); i++) {
+                BusGeom cur = list.get(i);
+                if (i > 0 && cur.a1 - list.get(i - 1).a2 <= 1.25) cur.trimLo = 0.34;
+                if (i + 1 < list.size() && list.get(i + 1).a1 - cur.a2 <= 1.25) cur.trimHi = 0.34;
+            }
+        }
+
+        double lw = Math.max(1.2, cellSize * 0.08);
+        double tick = Math.max(2.0, cellSize * 0.24);
+        double depth = cellSize * 0.98;
+        for (BusGeom x : geoms) {
+            CircuitBuses.Group g = x.group;
+            Side ws = x.side;
+            boolean horizontal = ws == Side.TOP || ws == Side.BOTTOM;
+            double s1 = (horizontal ? originX : originY) + x.a1 * cellSize;
+            double s2 = (horizontal ? originX : originY) + x.a2 * cellSize;
+            double lineA = s1 + x.trimLo * cellSize;
+            double lineB = s2 - x.trimHi * cellSize;
+            if (lineB - lineA < cellSize * 0.30) {
+                // Совсем короткая шина (2 бита) — оставляем хотя бы небольшую скобку.
+                lineA = s1 + Math.min(x.trimLo, 0.12) * cellSize;
+                lineB = s2 - Math.min(x.trimHi, 0.12) * cellSize;
+                if (lineB < lineA) { lineA = lineB = (s1 + s2) / 2.0; }
+            }
+
+            // Скобка шины с концевыми засечками: [____] — хорошо отделяет соседние шины.
             gc.setStroke(busColor);
-            gc.setLineWidth(Math.max(1.2, cellSize * 0.08));
-            if (ws == Side.TOP || ws == Side.BOTTOM) {
-                double ly = ws == Side.TOP ? originY + cellSize * 0.98 : originY + fh * cellSize - cellSize * 0.98;
-                gc.strokeLine(x1 + cellSize * 0.15, ly, x2 - cellSize * 0.15, ly);
+            gc.setLineWidth(lw);
+            gc.setLineCap(StrokeLineCap.BUTT);
+            if (horizontal) {
+                double ly = ws == Side.TOP ? originY + depth : originY + fh * cellSize - depth;
+                double ty = ws == Side.TOP ? ly - tick : ly + tick;
+                gc.strokeLine(lineA, ly, lineB, ly);
+                if (lineB - lineA > 0.5) {
+                    gc.strokeLine(lineA, ly, lineA, ty);
+                    gc.strokeLine(lineB, ly, lineB, ty);
+                }
             } else {
-                double lx = ws == Side.LEFT ? originX + cellSize * 0.98 : originX + fw * cellSize - cellSize * 0.98;
-                gc.strokeLine(lx, y1 + cellSize * 0.15, lx, y2 - cellSize * 0.15);
+                double lx = ws == Side.LEFT ? originX + depth : originX + fw * cellSize - depth;
+                double tx = ws == Side.LEFT ? lx - tick : lx + tick;
+                gc.strokeLine(lx, lineA, lx, lineB);
+                if (lineB - lineA > 0.5) {
+                    gc.strokeLine(lx, lineA, tx, lineA);
+                    gc.strokeLine(lx, lineB, tx, lineB);
+                }
             }
 
-            if (def.busNumbersExpanded) continue;
+            if (def.busNumbersExpanded || cellSize < 6) continue;
             String text = g.name + "[" + g.msb + ":" + g.lsb + "]";
             int len = Math.max(1, text.length());
-            double span = (ws == Side.TOP || ws == Side.BOTTOM) ? (x2 - x1) : (y2 - y1);
-            double maxFs = Math.min(cellSize * 0.50, span * 0.88 / (0.62 * len));
-            maxFs = Math.max(4.0, maxFs);
-            if (cellSize < 6) continue;
+            double availSpan = Math.max(0.0, (s2 - s1) - (x.trimLo + x.trimHi) * cellSize);
+            double avail = Math.max(cellSize * 0.55, availSpan * 0.96);
+            double maxFs = Math.min(cellSize * 0.50, avail / (0.62 * len));
+            if (maxFs < 3.0) continue;
+            double textW = len * maxFs * 0.62;
+            double pillW = Math.min(availSpan > 0 ? availSpan : cellSize, textW + maxFs * 0.66);
+            double pillH = maxFs * 1.42;
+            double trimA = x.trimLo * cellSize, trimB = x.trimHi * cellSize;
+            double center = (s1 + s2) / 2.0;
+            double minC = s1 + trimA + pillW / 2.0;
+            double maxC = s2 - trimB - pillW / 2.0;
+            if (maxC >= minC) center = Math.max(minC, Math.min(maxC, center));
+
+            // Мягкая подложка под подписью — текст читается поверх стрелок и линий сетки.
+            Color bg = colors.bg;
             gc.setFont(Font.font("Monospaced", FontWeight.BOLD, maxFs));
-            gc.setFill(colors.grid);
             gc.setTextAlign(TextAlignment.CENTER);
             gc.setTextBaseline(VPos.CENTER);
-            double mx = (x1 + x2) / 2.0;
-            if (ws == Side.TOP) {
-                double my = originY + cellSize * 0.5;
-                gc.fillText(text, mx, my + maxFs * 0.03);
-            } else if (ws == Side.BOTTOM) {
-                double my = originY + (fh - 0.5) * cellSize;
-                gc.fillText(text, mx, my + maxFs * 0.03);
+            if (horizontal) {
+                double cy = ws == Side.TOP ? originY + cellSize * 0.5 : originY + (fh - 0.5) * cellSize;
+                gc.setFill(Color.color(bg.getRed(), bg.getGreen(), bg.getBlue(), 0.90));
+                gc.fillRoundRect(center - pillW / 2.0, cy - pillH / 2.0, pillW, pillH,
+                        pillH * 0.55, pillH * 0.55);
+                gc.setFill(colors.grid);
+                gc.fillText(text, center, cy + maxFs * 0.03);
             } else {
-                boolean left = ws == Side.LEFT;
-                double lx = originX + (left ? 0.5 : fw - 0.5) * cellSize;
-                double my = (y1 + y2) / 2.0;
+                double cx = ws == Side.LEFT ? originX + cellSize * 0.5 : originX + (fw - 0.5) * cellSize;
                 gc.save();
                 try {
-                    gc.translate(lx, my);
+                    gc.translate(cx, center);
                     gc.rotate(-90.0);
+                    gc.setFill(Color.color(bg.getRed(), bg.getGreen(), bg.getBlue(), 0.90));
+                    gc.fillRoundRect(-pillW / 2.0, -pillH / 2.0, pillW, pillH,
+                            pillH * 0.55, pillH * 0.55);
+                    gc.setFill(colors.grid);
                     gc.fillText(text, 0, maxFs * 0.03);
                 } finally {
                     gc.restore();
