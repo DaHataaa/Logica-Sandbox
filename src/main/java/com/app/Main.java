@@ -37,6 +37,7 @@ public class Main extends Application {
         } else {
             System.out.println("CSS not found at: " + cssFile.getAbsolutePath());
         }
+        StyleManager.applyTo(scene);
 
         AudioManager.installButtonSound(scene);
         AudioManager.getInstance();

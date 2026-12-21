@@ -2,13 +2,18 @@ package com.app;
 
 import com.app.graphics.SpriteManager;
 import com.app.graphics.ColorConfig;
+import javafx.scene.Scene;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 
 public class StyleManager {
     private static final Path CSS_PATH = Config.getDataDir().resolve("styles.css");
+    private static final String STYLE_URI_KEY = "logica.styleUri";
+    private static String lastCss;
 
     private static final String CSS_TEMPLATE =
             ".button {\n" +
@@ -104,10 +109,45 @@ public class StyleManager {
                     "    -fx-background-color: %s;\n" +
                     "}\n";
 
-    public static void generateCSS() {
+    public static String generateCSS() {
+        String css = buildCss();
+        lastCss = css;
         try {
             Files.createDirectories(Config.getDataDir());
+            Files.write(CSS_PATH, css.getBytes(StandardCharsets.UTF_8));
+            System.out.println("CSS generated successfully at: " + CSS_PATH.toAbsolutePath());
+        } catch (IOException e) {
+            System.err.println("Failed to write CSS file: " + e.getMessage());
+        }
+        return css;
+    }
 
+    /**
+     * Applies the latest generated CSS to a scene directly from memory.
+     * Keeps UI styles working even when data/styles.css is missing or read-only,
+     * and allows live restyling after switching a texturepack.
+     */
+    public static void applyTo(Scene scene) {
+        if (scene == null) return;
+        String css = lastCss != null ? lastCss : generateCSS();
+        String uri = "data:text/css;base64,"
+                + Base64.getEncoder().encodeToString(css.getBytes(StandardCharsets.UTF_8));
+        Object old = scene.getProperties().get(STYLE_URI_KEY);
+        if (old instanceof String) {
+            scene.getStylesheets().remove(old);
+        }
+        scene.getStylesheets().add(uri);
+        scene.getProperties().put(STYLE_URI_KEY, uri);
+    }
+
+    /** Regenerates CSS (and data/styles.css) and applies it to the scene immediately. */
+    public static void refresh(Scene scene) {
+        generateCSS();
+        applyTo(scene);
+    }
+
+    private static String buildCss() {
+        try {
             ColorConfig colors = SpriteManager.getInstance().getColors();
 
             String buttonBgNormal = colors.getBridge();
@@ -133,7 +173,7 @@ public class StyleManager {
             String dialogBg = colors.getBackground();
             String dialogHeader = colors.getSignalOn();
 
-            String css = String.format(CSS_TEMPLATE,
+            return String.format(CSS_TEMPLATE,
                     buttonBgNormal, buttonTextNormal,
                     buttonBgHover, buttonTextHover,
                     buttonBgPressed, buttonTextPressed,
@@ -143,12 +183,9 @@ public class StyleManager {
                     iconTextNormal, iconBgHover, iconTextHover, iconBgPressed, iconTextPressed,
                     dialogBg, dialogHeader
             );
-
-            Files.write(CSS_PATH, css.getBytes());
-            System.out.println("CSS generated successfully at: " + CSS_PATH.toAbsolutePath());
-
-        } catch (IOException e) {
-            System.err.println("Failed to generate CSS: " + e.getMessage());
+        } catch (RuntimeException e) {
+            System.err.println("Failed to build CSS: " + e.getMessage());
+            return "";
         }
     }
 }

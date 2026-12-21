@@ -366,7 +366,7 @@ public class TexturepackState implements State {
             MenuBackgroundRenderer.draw(backgroundCanvas, currentColors);
         }
 
-        com.app.StyleManager.generateCSS();
+        com.app.StyleManager.refresh(root.getScene());
 
         System.out.println("Switched to texpack: " + texpackName);
     }

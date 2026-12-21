@@ -2912,7 +2912,9 @@ public class CircuitLibraryDialog {
                     Port p = editPorts.get(pi);
                     if (p.isBusPort()) {
                         String oldBus = p.bus == null ? "" : p.bus;
-                        if (!text.equals(oldBus)) {
+                        if (text.isEmpty()) {
+                            setStatus("Bus name cannot be empty.", true);
+                        } else if (!text.equals(oldBus)) {
                             for (Port q : editPorts) {
                                 if (q.isBusPort() && oldBus.equals(q.bus)) q.bus = text;
                             }
