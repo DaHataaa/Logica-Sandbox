@@ -1410,11 +1410,11 @@ public class HubState implements State {
             width = "2";
             fill = UiKit.toHex(soft(signal, 0.94));
         } else if (hover) {
-            border = localOrigin ? UiKit.toHex(peg) : UiKit.rgba(grid, 0.58);
+            border = localOrigin ? UiKit.toHex(bridge) : UiKit.rgba(peg, 0.85);
             width = "1.5";
             fill = UiKit.toHex(bg);
         } else {
-            border = localOrigin ? UiKit.rgba(peg, 0.62) : UiKit.rgba(grid, 0.24);
+            border = localOrigin ? UiKit.rgba(bridge, 0.68) : UiKit.rgba(peg, 0.68);
             width = "1.5";
             fill = UiKit.toHex(bg);
         }
@@ -1540,10 +1540,10 @@ public class HubState implements State {
         return c;
     }
 
-    /** Угловая плашка на превью: LOCAL (файл на компьютере) или ONLINE (элемент каталога). */
+    /** Угловая плашка на превью: LOCAL (синяя, файл на компьютере) или ONLINE (зелёная, элемент каталога). */
     private void drawOriginRibbon(GraphicsContext gc, double w, double h, boolean localOrigin) {
         String text = localOrigin ? "LOCAL" : "ONLINE";
-        Color fill = localOrigin ? peg : bridge;
+        Color fill = localOrigin ? bridge : peg;
         Color fg = (0.2126 * fill.getRed() + 0.7152 * fill.getGreen() + 0.0722 * fill.getBlue()) > 0.55
                 ? Color.web("#101010") : Color.web("#FFFFFF");
         double fs = 11.0;
