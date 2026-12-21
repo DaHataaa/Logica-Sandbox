@@ -269,7 +269,7 @@ public class CircuitLibraryDialog {
                 Port a = ports.get(i), b = o.ports.get(i);
                 if (a.x != b.x || a.y != b.y || a.kind != b.kind || a.side != b.side
                         || a.order != b.order || !a.label.equals(b.label)
-                        || !Objects.equals(a.bus, b.bus) || a.bit != b.bit) return false;
+                        || !Objects.equals(a.bus, b.bus) || a.bit != b.bit || a.noBus != b.noBus) return false;
             }
             return true;
         }
@@ -512,7 +512,7 @@ public class CircuitLibraryDialog {
         StackPane.setMargin(pvTools, new Insets(6, 6, 0, 0));
         previewCard.getChildren().add(pvTools);
 
-        Label pvHint = UiKit.label("Wheel - zoom   ·   RMB drag - pan",
+        Label pvHint = UiKit.label("Wheel - zoom · RMB drag - pan · Click port - label/bus",
                 Color.web(colors.getGrid(), 0.52), 10.5, false);
         VBox previewCol = new VBox(4, previewCard, pvHint);
         previewCol.setMinWidth(PW + 12);
@@ -2163,6 +2163,39 @@ public class CircuitLibraryDialog {
         setStatus("Removed port " + portDisplayName(removed) + ".", false);
     }
 
+    private void splitBus(Port p) {
+        if (p == null || !p.isBusPort()) return;
+        EditSnapshot before = captureState();
+        String busName = p.bus;
+        for (Port q : editPorts) {
+            if (q.isBusPort() && busName.equals(q.bus)) {
+                q.noBus = true;
+                String lbl = busName + q.bit;
+                if (lbl.length() > PORT_LABEL_MAX) lbl = lbl.substring(lbl.length() - PORT_LABEL_MAX);
+                q.label = lbl;
+                q.bus = "";
+                q.bit = -1;
+            }
+        }
+        pushUndo(before);
+        refreshEditAfterChange();
+        setStatus("Bus split into single ports. Click a port to rename it.", false);
+    }
+
+    private void joinAutoBus() {
+        EditSnapshot before = captureState();
+        boolean changed = false;
+        for (Port q : editPorts) {
+            if (q.noBus) { q.noBus = false; changed = true; }
+        }
+        if (!changed) return;
+        pushUndo(before);
+        refreshEditAfterChange();
+        boolean anyBus = false;
+        for (Port q : editPorts) if (q.isBusPort()) { anyBus = true; break; }
+        setStatus(anyBus ? "Auto bus grouping enabled." : "No matching collinear ports for a bus.", !anyBus);
+    }
+
     private String portDisplayName(Port p) {
         if (p == null) return "";
         if (p.isBusPort()) return "\"" + p.bus + "[" + p.bit + "]\"";
@@ -2625,7 +2658,7 @@ public class CircuitLibraryDialog {
             Port x = a.get(i), y = b.get(i);
             if (x.x != y.x || x.y != y.y || x.kind != y.kind || x.side != y.side
                     || x.order != y.order || !x.label.equals(y.label)
-                    || !Objects.equals(x.bus, y.bus) || x.bit != y.bit) return false;
+                    || !Objects.equals(x.bus, y.bus) || x.bit != y.bit || x.noBus != y.noBus) return false;
         }
         return true;
     }
@@ -3151,7 +3184,15 @@ public class CircuitLibraryDialog {
         }
         List<ContextMenuPopup.Item> items = new ArrayList<>();
         if (pi >= 0) {
-            items.add(ContextMenuPopup.Item.info("PORT · " + portDisplayName(editPorts.get(pi))));
+            Port pp = editPorts.get(pi);
+            items.add(ContextMenuPopup.Item.info("PORT · " + portDisplayName(pp)));
+            items.add(new ContextMenuPopup.Item(pp.isBusPort() ? "EDIT BUS NAME" : "EDIT PORT LABEL",
+                    () -> openPortLabelEditor(pi)));
+            if (pp.isBusPort()) {
+                items.add(new ContextMenuPopup.Item("SPLIT BUS", () -> splitBus(pp)));
+            } else if (pp.noBus) {
+                items.add(new ContextMenuPopup.Item("JOIN AUTO BUS", this::joinAutoBus));
+            }
             items.add(new ContextMenuPopup.Item("SET AS IN", () -> applyKindToCells(java.util.Collections.singletonList(idx), Port.Kind.IN, false)));
             items.add(new ContextMenuPopup.Item("SET AS OUT", () -> applyKindToCells(java.util.Collections.singletonList(idx), Port.Kind.OUT, false)));
             items.add(ContextMenuPopup.Item.confirm("REMOVE PORT", "CONFIRM REMOVE PORT?", () -> removePortAt(cx, cy)));

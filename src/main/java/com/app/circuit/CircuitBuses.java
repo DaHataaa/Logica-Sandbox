@@ -39,7 +39,7 @@ public final class CircuitBuses {
         String[] oldLabel = new String[n];
         for (int i = 0; i < n; i++) {
             Port p = ports.get(i);
-            oldBus[i] = p.bus == null ? "" : p.bus.trim();
+            oldBus[i] = p.noBus ? "" : (p.bus == null ? "" : p.bus.trim());
             oldLabel[i] = p.label == null ? "" : p.label.trim();
             p.bus = "";
             p.bit = -1;
@@ -53,7 +53,7 @@ public final class CircuitBuses {
         Map<String, List<Integer>> byRow = new HashMap<>();
         for (int i = 0; i < n; i++) {
             Port p = ports.get(i);
-            if (!isCandidate(p, blocks, w, h)) continue;
+            if (p.noBus || !isCandidate(p, blocks, w, h)) continue;
             char dir = dirAt(blocks, p.x, p.y);
             String key = p.y + "|" + p.kind + "|" + p.side + "|" + dir;
             byRow.computeIfAbsent(key, k -> new ArrayList<>()).add(i);
@@ -68,7 +68,7 @@ public final class CircuitBuses {
         for (int i = 0; i < n; i++) {
             if (used[i]) continue;
             Port p = ports.get(i);
-            if (!isCandidate(p, blocks, w, h)) continue;
+            if (p.noBus || !isCandidate(p, blocks, w, h)) continue;
             char dir = dirAt(blocks, p.x, p.y);
             String key = p.x + "|" + p.kind + "|" + p.side + "|" + dir;
             byCol.computeIfAbsent(key, k -> new ArrayList<>()).add(i);

@@ -17,6 +17,8 @@ public class Port {
     public String bus = "";
     /** Номер бита в шине: 0 = LSB. */
     public int bit = -1;
+    /** Явно одиночный порт: не объединять в шину автоматически. */
+    public boolean noBus = false;
 
     public Port() {
     }
@@ -34,6 +36,7 @@ public class Port {
         Port p = new Port(x, y, kind, side, order, label);
         p.bus = bus == null ? "" : bus;
         p.bit = bit;
+        p.noBus = noBus;
         return p;
     }
 
