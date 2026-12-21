@@ -93,9 +93,9 @@ import java.util.Map;
  */
 public class HubState implements State {
     public enum Area {
-        ALL("LIBRARY", "Maps, circuits and texture packs — local and online"),
-        LIBRARY("MY LIBRARY", "Items stored on this computer"),
-        UPDATES("UPDATES", "Installed items with a newer version in the repository");
+        ONLINE("ONLINE", "Maps, circuits and texture packs from the online catalog"),
+        LIBRARY("MY LIBRARY", "Local files and catalog copies on this PC"),
+        UPDATES("UPDATES", "Installed items with a newer version in the catalog");
 
         final String title;
         final String subtitle;
@@ -103,6 +103,19 @@ public class HubState implements State {
         Area(String title, String subtitle) {
             this.title = title;
             this.subtitle = subtitle;
+        }
+    }
+
+    /** Подфильтр внутри My library: только чисто локальные файлы или копии из каталога. */
+    public enum OriginFilter {
+        ALL("ALL"),
+        LOCAL("LOCAL ONLY"),
+        CATALOG("FROM CATALOG");
+
+        final String label;
+
+        OriginFilter(String label) {
+            this.label = label;
         }
     }
 
@@ -174,8 +187,9 @@ public class HubState implements State {
 
     // ===== Состояние библиотеки =====
     private LibraryIndex index;
-    private Area area = Area.ALL;
+    private Area area = Area.ONLINE;
     private KindFilter kindFilter = KindFilter.ALL;
+    private OriginFilter originFilter = OriginFilter.ALL;
     private String query = "";
     private String selectedKey = null;
     private String busyKey = null;
@@ -211,8 +225,9 @@ public class HubState implements State {
     private String catalogMessage = "";
 
     // Запоминаем состояние библиотеки между заходами в карту (ESC из редактора карты возвращает сюда же).
-    private static Area lastArea = Area.ALL;
+    private static Area lastArea = Area.ONLINE;
     private static KindFilter lastKindFilter = KindFilter.ALL;
+    private static OriginFilter lastOriginFilter = OriginFilter.ALL;
     private static String lastQuery = "";
     private static String lastSelectedKey = null;
     private static double lastScrollV = 0;
@@ -240,6 +255,9 @@ public class HubState implements State {
     private final Map<Area, Button> areaButtons = new EnumMap<>(Area.class);
     private final Map<Area, Label> areaCounts = new EnumMap<>(Area.class);
     private final Map<KindFilter, Button> chipButtons = new EnumMap<>(KindFilter.class);
+    private final Map<OriginFilter, Button> originChipButtons = new EnumMap<>(OriginFilter.class);
+    private HBox originRow;
+    private Label originCaption;
     private FlowPane cardsPane;
     private VBox cardsHost;
     private ScrollPane cardsScroll;
@@ -264,8 +282,9 @@ public class HubState implements State {
         initColors();
         boolean restore = false;
         if (hasLastLibraryState) {
-            area = lastArea == null ? Area.ALL : lastArea;
+            area = lastArea == null ? Area.ONLINE : lastArea;
             kindFilter = lastKindFilter == null ? KindFilter.ALL : lastKindFilter;
+            originFilter = lastOriginFilter == null ? OriginFilter.ALL : lastOriginFilter;
             query = lastQuery == null ? "" : lastQuery;
             selectedKey = lastSelectedKey;
             savedScrollV = lastScrollV;
@@ -284,6 +303,10 @@ public class HubState implements State {
 
     public KindFilter getKindFilter() {
         return kindFilter;
+    }
+
+    public OriginFilter getOriginFilter() {
+        return originFilter;
     }
 
     public String getQuery() {
@@ -355,6 +378,9 @@ public class HubState implements State {
         areaButtons.clear();
         areaCounts.clear();
         chipButtons.clear();
+        originChipButtons.clear();
+        originRow = null;
+        originCaption = null;
         headerTitle = headerSubtitle = onlineDot = onlineText = syncText = noticeLabel = null;
         refreshBtn = updateBtn = newMapNavBtn = null;
         adminNavBtn = null;
@@ -422,6 +448,7 @@ public class HubState implements State {
             rememberScroll();
             lastArea = area;
             lastKindFilter = kindFilter;
+            lastOriginFilter = originFilter;
             lastQuery = query == null ? "" : query;
             lastSelectedKey = selectedKey;
             lastScrollV = savedScrollV;
@@ -608,8 +635,8 @@ public class HubState implements State {
 
         side.getChildren().add(sectionCaption("MARKS"));
         VBox legend = new VBox(6);
-        legend.getChildren().add(originLegendRow("LOCAL", bridge, "on this PC"));
-        legend.getChildren().add(originLegendRow("ONLINE", peg, "catalog"));
+        legend.getChildren().add(originLegendRow("LOCAL", bridge, "only on this PC"));
+        legend.getChildren().add(originLegendRow("ONLINE", peg, "from catalog"));
         legend.setPadding(new Insets(4, 0, 10, 2));
         side.getChildren().add(legend);
 
@@ -688,7 +715,8 @@ public class HubState implements State {
 
     private Button areaButton(Area a) {
         Label count = UiKit.label("0", Color.web(colors.getGrid(), 0.6), 11, true);
-        HBox box = navContent(a == Area.ALL ? "All items" : a == Area.LIBRARY ? "My library" : "Updates", count);
+        String label = a == Area.ONLINE ? "Online" : a == Area.LIBRARY ? "My library" : "Updates";
+        HBox box = navContent(label, count);
         Button b = new Button();
         b.setGraphic(box);
         b.setMaxWidth(Double.MAX_VALUE);
@@ -696,6 +724,9 @@ public class HubState implements State {
         b.setPrefHeight(34);
         b.setAlignment(Pos.CENTER_LEFT);
         b.setFocusTraversable(false);
+        b.setTooltip(new Tooltip(a == Area.ONLINE ? "Items from the online catalog (available and installed)"
+                : a == Area.LIBRARY ? "Files stored on this computer: local only and downloaded from catalog"
+                : "Installed items with a newer version in the catalog"));
         b.setOnAction(e -> {
             if (publishBusy || adminBusy) return;
             if (area == a && !isPanelOpen()) return;
@@ -776,7 +807,29 @@ public class HubState implements State {
         HBox row2 = new HBox(10, chips);
         row2.setAlignment(Pos.CENTER_LEFT);
 
-        VBox top = new VBox(10, row1, row2);
+        originCaption = UiKit.label("ORIGIN", Color.web(colors.getGrid(), 0.52), 10.5, true);
+        HBox originChips = new HBox(6);
+        originChips.setAlignment(Pos.CENTER_LEFT);
+        for (OriginFilter of : OriginFilter.values()) {
+            Button chip = new Button(of.label + " 0");
+            chip.setFocusTraversable(false);
+            chip.setOnAction(e -> {
+                if (originFilter == of) return;
+                originFilter = of;
+                setNotice("", false);
+                onFilterChanged();
+            });
+            chip.setOnMouseEntered(e -> { if (originFilter != of) applyOriginChipStyle(chip, of, false, true); });
+            chip.setOnMouseExited(e -> { if (originFilter != of) applyOriginChipStyle(chip, of, false, false); });
+            originChipButtons.put(of, chip);
+            originChips.getChildren().add(chip);
+        }
+        originRow = new HBox(10, originCaption, originChips);
+        originRow.setAlignment(Pos.CENTER_LEFT);
+        originRow.setVisible(false);
+        originRow.setManaged(false);
+
+        VBox top = new VBox(10, row1, row2, originRow);
         top.setPadding(new Insets(16, 20, 12, 20));
         top.setStyle("-fx-border-color: " + UiKit.rgba(grid, 0.12) + "; -fx-border-width: 0 0 1 0;");
         main.setTop(top);
@@ -859,6 +912,20 @@ public class HubState implements State {
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
+    /** Чипы происхождения в My library: активный LOCAL подсвечен цветом локальных, FROM CATALOG — цветом каталога. */
+    private void applyOriginChipStyle(Button b, OriginFilter of, boolean active, boolean hover) {
+        Color accent = of == OriginFilter.LOCAL ? bridge : of == OriginFilter.CATALOG ? peg : bridge;
+        String bgCol = active ? UiKit.toHex(accent) : (hover ? UiKit.toHex(soft(accent, 0.86)) : "transparent");
+        String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(grid);
+        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, 0.55);
+        b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 11.5px; -fx-font-weight: bold;"
+                + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
+                + "-fx-background-radius: 14; -fx-border-radius: 14; -fx-border-width: 1.3;"
+                + "-fx-border-color: " + border + "; -fx-padding: 5 12 5 12; -fx-cursor: hand;"
+                + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: 27;"
+                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
+    }
+
     // ============================================================
     // Фильтрация и выбор
     // ============================================================
@@ -870,14 +937,24 @@ public class HubState implements State {
             if (!matchesArea(e, area)) continue;
             if (!matchesKind(e, kindFilter)) continue;
             if (!matchesQuery(e)) continue;
+            if (!matchesOrigin(e)) continue;
             out.add(e);
         }
         return out;
     }
 
     private boolean matchesArea(LibraryEntry e, Area a) {
+        if (a == Area.ONLINE) return e.item != null;
         if (a == Area.LIBRARY) return e.isLocal();
         if (a == Area.UPDATES) return e.status == LibraryEntry.Status.UPDATE;
+        return false;
+    }
+
+    /** Подфильтр происхождения действует только внутри My library. */
+    private boolean matchesOrigin(LibraryEntry e) {
+        if (area != Area.LIBRARY) return true;
+        if (originFilter == OriginFilter.LOCAL) return e.item == null;
+        if (originFilter == OriginFilter.CATALOG) return e.item != null;
         return true;
     }
 
@@ -908,7 +985,11 @@ public class HubState implements State {
         if (key == null || index == null) return false;
         LibraryEntry e = index.findByKey(key);
         if (e == null) return false;
-        return matchesArea(e, area) && matchesKind(e, kindFilter) && matchesQuery(e);
+        boolean inArea = (area == Area.ONLINE && e.item != null)
+                || (area == Area.LIBRARY && e.isLocal() && (originFilter == OriginFilter.ALL
+                        || (originFilter == OriginFilter.LOCAL ? e.item == null : e.item != null)))
+                || (area == Area.UPDATES && e.status == LibraryEntry.Status.UPDATE);
+        return inArea && matchesKind(e, kindFilter) && matchesQuery(e);
     }
 
     private void ensureSelection() {
@@ -993,31 +1074,38 @@ public class HubState implements State {
         if (headerTitle == null || mode != Mode.LIBRARY) return;
         headerTitle.setText(area.title);
         int shown = visibleEntries().size();
-        int total = index == null ? 0 : index.entries.size();
-        headerSubtitle.setText(area.subtitle + "   ·   " + shown + " of " + total);
+        int areaTotal = 0, onlineCount = 0, libCount = 0, updCount = 0;
+        Map<KindFilter, Integer> kindCounts = new EnumMap<>(KindFilter.class);
+        Map<OriginFilter, Integer> originCounts = new EnumMap<>(OriginFilter.class);
+        for (KindFilter k : KindFilter.values()) kindCounts.put(k, 0);
+        for (OriginFilter of : OriginFilter.values()) originCounts.put(of, 0);
+        if (index != null) {
+            for (LibraryEntry e : index.entries) {
+                if (matchesArea(e, area)) areaTotal++;
+                if (matchesKind(e, kindFilter) && matchesQuery(e)) {
+                    if (e.item != null) onlineCount++;
+                    if (e.isLocal()) libCount++;
+                    if (e.status == LibraryEntry.Status.UPDATE) updCount++;
+                }
+                if (matchesArea(e, area) && matchesQuery(e) && matchesOrigin(e)) {
+                    for (KindFilter k : KindFilter.values()) {
+                        if (matchesKind(e, k)) kindCounts.put(k, kindCounts.get(k) + 1);
+                    }
+                }
+                if (area == Area.LIBRARY && matchesArea(e, area) && matchesKind(e, kindFilter) && matchesQuery(e)) {
+                    originCounts.put(OriginFilter.ALL, originCounts.get(OriginFilter.ALL) + 1);
+                    OriginFilter of = e.item == null ? OriginFilter.LOCAL : OriginFilter.CATALOG;
+                    originCounts.put(of, originCounts.get(of) + 1);
+                }
+            }
+        }
+        headerSubtitle.setText(area.subtitle + "   ·   " + shown + " of " + areaTotal);
 
         styleAreaButtons();
         if (adminNavStatus != null) adminNavStatus.setText(AdminSession.isSignedIn() ? "ON" : "OFF");
 
         // counts
-        int allCount = 0, libCount = 0, updCount = 0;
-        Map<KindFilter, Integer> kindCounts = new EnumMap<>(KindFilter.class);
-        for (KindFilter k : KindFilter.values()) kindCounts.put(k, 0);
-        if (index != null) {
-            for (LibraryEntry e : index.entries) {
-                if (!matchesKind(e, kindFilter) || !matchesQuery(e)) continue;
-                allCount++;
-                if (e.isLocal()) libCount++;
-                if (e.status == LibraryEntry.Status.UPDATE) updCount++;
-            }
-            for (LibraryEntry e : index.entries) {
-                if (!matchesArea(e, area) || !matchesQuery(e)) continue;
-                for (KindFilter k : KindFilter.values()) {
-                    if (matchesKind(e, k)) kindCounts.put(k, kindCounts.get(k) + 1);
-                }
-            }
-        }
-        setCount(Area.ALL, allCount);
+        setCount(Area.ONLINE, onlineCount);
         setCount(Area.LIBRARY, libCount);
         setCount(Area.UPDATES, updCount);
         for (KindFilter k : KindFilter.values()) {
@@ -1025,6 +1113,17 @@ public class HubState implements State {
             if (chip == null) continue;
             chip.setText(k.label + " " + kindCounts.get(k));
             applyChipStyle(chip, kindFilter == k, false);
+        }
+        boolean showOrigin = originRow != null && area == Area.LIBRARY;
+        if (originRow != null) {
+            originRow.setVisible(showOrigin);
+            originRow.setManaged(showOrigin);
+        }
+        for (OriginFilter of : OriginFilter.values()) {
+            Button chip = originChipButtons.get(of);
+            if (chip == null) continue;
+            chip.setText(of.label + " " + originCounts.get(of));
+            applyOriginChipStyle(chip, of, originFilter == of, false);
         }
 
         boolean loading = service.isLoading();
@@ -1156,9 +1255,9 @@ public class HubState implements State {
                 Label t = UiKit.label("Loading content catalog...", grid, 17, true);
                 Label s = UiKit.label("Fetching index from " + ContentService.REPO, Color.web(colors.getGrid(), 0.62), 12, false);
                 stateBox.getChildren().addAll(t, s);
-            } else if (vis.isEmpty() && !query.isEmpty()) {
+            } else if (query != null && !query.isEmpty()) {
                 Label t = UiKit.label("Nothing found", grid, 17, true);
-                Label s = UiKit.label("No items match \"" + query + "\". Try a different search or category.",
+                Label s = UiKit.label("No items match \"" + query + "\" here. Try a different search, type or origin filter.",
                         Color.web(colors.getGrid(), 0.58), 11.5, false);
                 s.setWrapText(true);
                 s.setMaxWidth(380);
@@ -1167,47 +1266,98 @@ public class HubState implements State {
                 b.setOnAction(e -> {
                     if (searchField != null) searchField.clear();
                     query = "";
-                    area = Area.ALL;
                     kindFilter = KindFilter.ALL;
+                    originFilter = OriginFilter.ALL;
                     onFilterChanged();
                 });
                 stateBox.getChildren().addAll(t, s, b);
             } else if (area == Area.LIBRARY) {
-                Label t = UiKit.label("Your library is empty", grid, 17, true);
-                Label s = UiKit.label("Switch to All items to download maps, circuits and texture packs, or create a new map.",
-                        Color.web(colors.getGrid(), 0.58), 11.5, false);
-                s.setWrapText(true);
-                s.setMaxWidth(380);
-                s.setTextAlignment(TextAlignment.CENTER);
-                Button b = UiKit.smallButton("BROWSE ALL ITEMS", colors, UiKit.ButtonKind.SECONDARY);
-                b.setOnAction(e -> {
-                    area = Area.ALL;
+                boolean offlineError = !hasCatalog && !catalogLoading;
+                if (originFilter == OriginFilter.LOCAL) {
+                    Label t = UiKit.label("No local-only items here", grid, 17, true);
+                    Label s = UiKit.label("Everything in My library here came from the catalog. Switch to FROM CATALOG or ALL, or create a new map.",
+                            Color.web(colors.getGrid(), 0.58), 11.5, false);
+                    s.setWrapText(true);
+                    s.setMaxWidth(390);
+                    s.setTextAlignment(TextAlignment.CENTER);
+                    Button all = UiKit.smallButton("SHOW ALL IN MY LIBRARY", colors, UiKit.ButtonKind.SECONDARY);
+                    all.setOnAction(e -> {
+                        originFilter = OriginFilter.ALL;
+                        onFilterChanged();
+                    });
+                    Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
+                    nb.setOnAction(e -> showNewMapForm());
+                    HBox row = new HBox(8, all, nb);
+                    row.setAlignment(Pos.CENTER);
+                    stateBox.getChildren().addAll(t, s, row);
+                } else if (originFilter == OriginFilter.CATALOG) {
+                    Label t = UiKit.label("No catalog copies in My library", grid, 17, true);
+                    Label s = UiKit.label("Items downloaded or published from the catalog appear here. Open Online to browse, or create your own map.",
+                            Color.web(colors.getGrid(), 0.58), 11.5, false);
+                    s.setWrapText(true);
+                    s.setMaxWidth(390);
+                    s.setTextAlignment(TextAlignment.CENTER);
+                    Button online = UiKit.smallButton("BROWSE ONLINE", colors, UiKit.ButtonKind.SECONDARY);
+                    online.setOnAction(e -> {
+                        originFilter = OriginFilter.ALL;
+                        area = Area.ONLINE;
+                        onFilterChanged();
+                    });
+                    Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
+                    nb.setOnAction(e -> showNewMapForm());
+                    HBox row = new HBox(8, online, nb);
+                    row.setAlignment(Pos.CENTER);
+                    stateBox.getChildren().addAll(t, s, row);
+                } else if (offlineError) {
+                    addOfflineState();
+                    Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
+                    nb.setOnAction(e -> showNewMapForm());
+                    stateBox.getChildren().add(nb);
+                } else {
+                    Label t = UiKit.label("Your library is empty", grid, 17, true);
+                    Label s = UiKit.label("Download maps, circuits and texture packs in Online, or create a new map to start building.",
+                            Color.web(colors.getGrid(), 0.58), 11.5, false);
+                    s.setWrapText(true);
+                    s.setMaxWidth(390);
+                    s.setTextAlignment(TextAlignment.CENTER);
+                    Button online = UiKit.smallButton("BROWSE ONLINE", colors, UiKit.ButtonKind.SECONDARY);
+                    online.setOnAction(e -> {
+                        originFilter = OriginFilter.ALL;
+                        area = Area.ONLINE;
+                        onFilterChanged();
+                    });
+                    Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
+                    nb.setOnAction(e -> showNewMapForm());
+                    HBox row = new HBox(8, online, nb);
+                    row.setAlignment(Pos.CENTER);
+                    stateBox.getChildren().addAll(t, s, row);
+                }
+            } else if (!hasCatalog && !catalogLoading) {
+                addOfflineState();
+            } else if (area == Area.UPDATES) {
+                if (kindFilter != KindFilter.ALL) {
+                    Label t = UiKit.label("No updates of this type", grid, 17, true);
+                    Label s = UiKit.label("Try another type filter or check all types.", Color.web(colors.getGrid(), 0.58), 11.5, false);
+                    Button all = UiKit.smallButton("SHOW ALL TYPES", colors, UiKit.ButtonKind.SECONDARY);
+                    all.setOnAction(e -> {
+                        kindFilter = KindFilter.ALL;
+                        onFilterChanged();
+                    });
+                    stateBox.getChildren().addAll(t, s, all);
+                } else {
+                    Label t = UiKit.label("Everything is up to date", grid, 17, true);
+                    Label s = UiKit.label("There are no updates for your installed items right now.", Color.web(colors.getGrid(), 0.58), 11.5, false);
+                    stateBox.getChildren().addAll(t, s);
+                }
+            } else {
+                Label t = UiKit.label("No items of this type in the catalog", grid, 17, true);
+                Label s = UiKit.label("Try another type filter.", Color.web(colors.getGrid(), 0.58), 11.5, false);
+                Button all = UiKit.smallButton("SHOW ALL TYPES", colors, UiKit.ButtonKind.SECONDARY);
+                all.setOnAction(e -> {
                     kindFilter = KindFilter.ALL;
                     onFilterChanged();
                 });
-                Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
-                nb.setOnAction(e -> showNewMapForm());
-                HBox row = new HBox(8, b, nb);
-                row.setAlignment(Pos.CENTER);
-                stateBox.getChildren().addAll(t, s, row);
-            } else if (area == Area.UPDATES) {
-                Label t = UiKit.label("Everything is up to date", grid, 17, true);
-                Label s = UiKit.label("There are no updates for your installed items right now.", Color.web(colors.getGrid(), 0.58), 11.5, false);
-                stateBox.getChildren().addAll(t, s);
-            } else if (!hasCatalog && !catalogLoading) {
-                Label t = UiKit.label("Could not load the content library", grid, 18, true);
-                String err = service.getLastError().isEmpty() ? "No connection" : service.getLastError();
-                Label s = UiKit.label(err, Color.web(colors.getGrid(), 0.66), 12, false);
-                s.setWrapText(true);
-                s.setMaxWidth(360);
-                s.setTextAlignment(TextAlignment.CENTER);
-                Button retry = UiKit.button("RETRY", colors, UiKit.ButtonKind.PRIMARY);
-                retry.setOnAction(e -> refreshCatalog());
-                stateBox.getChildren().addAll(t, s, retry);
-            } else {
-                Label t = UiKit.label("No items here yet", grid, 17, true);
-                Label s = UiKit.label("Try another type filter or clear the search.", Color.web(colors.getGrid(), 0.58), 11.5, false);
-                stateBox.getChildren().addAll(t, s);
+                stateBox.getChildren().addAll(t, s, all);
             }
             return;
         }
@@ -1233,6 +1383,32 @@ public class HubState implements State {
         }
         for (LibraryEntry e : vis) cardsPane.getChildren().add(buildCard(e));
         schedulePendingScroll();
+    }
+
+    private void addOfflineState() {
+        Label t = UiKit.label("Could not load the content library", grid, 18, true);
+        String err = service.getLastError() == null || service.getLastError().isEmpty() ? "No connection" : service.getLastError();
+        Label s = UiKit.label(err, Color.web(colors.getGrid(), 0.66), 12, false);
+        s.setWrapText(true);
+        s.setMaxWidth(360);
+        s.setTextAlignment(TextAlignment.CENTER);
+        Button retry = UiKit.button("RETRY", colors, UiKit.ButtonKind.PRIMARY);
+        retry.setOnAction(e -> refreshCatalog());
+        boolean hasLocal = false;
+        if (index != null) for (LibraryEntry e : index.entries) if (e.isLocal()) { hasLocal = true; break; }
+        if (hasLocal) {
+            Button lib = UiKit.smallButton("OPEN MY LIBRARY", colors, UiKit.ButtonKind.SECONDARY);
+            lib.setOnAction(e -> {
+                area = Area.LIBRARY;
+                originFilter = OriginFilter.ALL;
+                onFilterChanged();
+            });
+            HBox row = new HBox(8, retry, lib);
+            row.setAlignment(Pos.CENTER);
+            stateBox.getChildren().addAll(t, s, row);
+        } else {
+            stateBox.getChildren().addAll(t, s, retry);
+        }
     }
 
     private static final class PrimaryAction {
@@ -1560,7 +1736,7 @@ public class HubState implements State {
     // ============================================================
 
     private static boolean isLocalOrigin(LibraryEntry e) {
-        return e.item == null || e.status == LibraryEntry.Status.LOCAL;
+        return e.item == null;
     }
 
     private Canvas buildBand(LibraryEntry e, double w, double h) {
@@ -1623,7 +1799,7 @@ public class HubState implements State {
         return c;
     }
 
-    /** Угловая плашка на превью: LOCAL (синяя, файл на компьютере) или ONLINE (зелёная, элемент каталога). */
+    /** Угловая плашка на превью: LOCAL (синяя, файл только на ПК) или ONLINE (зелёная, элемент каталога). */
     private void drawOriginRibbon(GraphicsContext gc, double w, double h, boolean localOrigin) {
         String text = localOrigin ? "LOCAL" : "ONLINE";
         Color fill = localOrigin ? bridge : peg;
@@ -1900,13 +2076,13 @@ public class HubState implements State {
 
     private String originNote(LibraryEntry e) {
         if (e.item == null) {
-            return "File on this PC \u2014 not published to the catalog.";
+            return "File only on this PC \u2014 not in the catalog.";
         }
         int v = e.item.version;
         switch (e.status) {
             case AVAILABLE: return "Online catalog v" + v + " \u2014 not downloaded yet.";
             case UPDATE: return "Online catalog v" + v + " \u2014 update available for your local copy.";
-            case LOCAL: return "Copy on this PC differs from the online catalog v" + v + ".";
+            case LOCAL: return "Online catalog v" + v + " \u2014 local copy on this PC differs.";
             case INSTALLED_MODIFIED: return "Online catalog v" + v + " \u2014 installed on this PC, edited locally.";
             default: return "Online catalog v" + v + " \u2014 installed on this PC.";
         }
@@ -2741,9 +2917,21 @@ public class HubState implements State {
         }
         setNotice((wasInfo ? "Saved info for \"" : "Published \"") + res.title + "\" in repository (v" + res.version + ")", false);
         if (mode == Mode.LIBRARY) {
+            // Опубликованный элемент живёт в Online-каталоге — показываем его там и прокручиваем к карточке.
+            pendingScrollKey = null;
+            area = Area.ONLINE;
+            kindFilter = KindFilter.ALL;
+            originFilter = OriginFilter.ALL;
             pendingScrollKey = res.itemKey;
             reloadIndex(res.itemKey);
-            refreshChrome();
+            if (!res.itemKey.equals(selectedKey) || !isVisibleKey(res.itemKey)) {
+                pendingScrollKey = null;
+                selectKeyByKey(res.itemKey);
+                pendingScrollKey = res.itemKey;
+                refreshAll();
+            } else {
+                refreshChrome();
+            }
         }
     }
 
@@ -2820,8 +3008,23 @@ public class HubState implements State {
                 ? LibraryIndex.localKey(e.kind, e.localFile) : null;
         setNotice("Removed \"" + res.title + "\" from catalog", false);
         if (mode == Mode.LIBRARY) {
+            pendingScrollKey = null;
+            if (prefer != null) {
+                // После удаления из каталога файл остаётся в My library — переключаемся туда и выделяем его.
+                area = Area.LIBRARY;
+                kindFilter = KindFilter.ALL;
+                originFilter = OriginFilter.ALL;
+                pendingScrollKey = prefer;
+            }
             reloadIndex(prefer);
-            refreshChrome();
+            if (prefer != null && !prefer.equals(selectedKey)) {
+                pendingScrollKey = null;
+                selectKeyByKey(prefer);
+                pendingScrollKey = prefer;
+                refreshAll();
+            } else if (prefer != null) {
+                refreshChrome();
+            }
         }
     }
 
@@ -3333,7 +3536,25 @@ public class HubState implements State {
         if (e.key.equals(selectedKey)) selectedKey = null;
         setNotice(linked ? "Removed local copy \"" + e.displayTitle() + "\" — catalog copy stays online"
                 : "Deleted \"" + e.displayTitle() + "\"", false);
-        reloadIndex(prefer);
+        if (linked && mode == Mode.LIBRARY) {
+            // Копия удалена, но элемент остался в каталоге — показываем его в Online с кнопкой DOWNLOAD.
+            pendingScrollKey = null;
+            area = Area.ONLINE;
+            kindFilter = KindFilter.ALL;
+            originFilter = OriginFilter.ALL;
+            pendingScrollKey = prefer;
+            reloadIndex(prefer);
+            if (prefer != null && !prefer.equals(selectedKey)) {
+                pendingScrollKey = null;
+                selectKeyByKey(prefer);
+                pendingScrollKey = prefer;
+                refreshAll();
+            } else if (prefer != null) {
+                refreshChrome();
+            }
+        } else {
+            reloadIndex(prefer);
+        }
         if (selectedKey == null) {
             fixSelectionAfterDelete();
         }
@@ -3589,8 +3810,9 @@ public class HubState implements State {
             AudioManager.getInstance().refreshVolumes();
         }
         mode = Mode.LIBRARY;
-        area = Area.ALL;
+        area = Area.ONLINE;
         kindFilter = KindFilter.PACKS;
+        originFilter = OriginFilter.ALL;
         query = "";
         newMapForm = false;
         renameKey = null;
@@ -4477,8 +4699,9 @@ public class HubState implements State {
             LibraryEntry e = index.findByKey(key);
             // сбросить фильтры, если элемент скрыт
             if (e != null && !isVisibleKey(key)) {
-                area = Area.ALL;
+                area = e.item != null ? Area.ONLINE : Area.LIBRARY;
                 kindFilter = KindFilter.ALL;
+                originFilter = OriginFilter.ALL;
                 if (searchField != null) searchField.clear();
                 query = "";
                 styleAreaButtons();
@@ -4499,16 +4722,23 @@ public class HubState implements State {
     }
 
     public void setArea(Area a) {
-        if (a == null || area == a && !newMapForm) return;
+        if (a == null || (area == a && !isPanelOpen())) return;
         area = a;
         newMapForm = false;
         renameKey = null;
+        closeTransientPanels();
         onFilterChanged();
     }
 
     public void setKindFilter(KindFilter k) {
         if (k == null || kindFilter == k) return;
         kindFilter = k;
+        onFilterChanged();
+    }
+
+    public void setOriginFilter(OriginFilter of) {
+        if (of == null || originFilter == of) return;
+        originFilter = of;
         onFilterChanged();
     }
 
