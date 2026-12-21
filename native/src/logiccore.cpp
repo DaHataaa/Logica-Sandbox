@@ -111,20 +111,43 @@ struct CircuitRT {
     // Путевой fast-режим для схем с циклом: цепочки arrow->arrow проходят за такт.
     bool pathActive = false;
     std::vector<int32_t> arrowNext;
+    // Стрелки, входящие в цепочку arrow->arrow (первая, средние, последняя); одиночные — 0.
+    std::vector<uint8_t> fastArrow;
     int fastSteps = 0;
+    // Итеративная очередь стрелок пути (без рекурсии — длинные цепочки не переполняют стек).
+    std::vector<int32_t> fastQueue;
+    std::vector<uint8_t> inFastQueue;
+    int fastHead = 0, fastTail = 0;
+    bool fastDraining = false;
 
     void setPath(int cells, const int64_t* plan) {
         if (cells <= 0 || !plan) {
             bool was = pathActive;
             pathActive = false;
             arrowNext.clear();
+            fastArrow.clear();
+            fastHead = fastTail = 0;
             if (was) signalVersion.fetch_add(1, std::memory_order_relaxed);
             return;
         }
         bool changed = !pathActive || (int) arrowNext.size() != cells;
-        arrowNext.resize(cells);
-        for (int i = 0; i < cells; i++) arrowNext[i] = (int32_t) plan[i];
+        if ((int) arrowNext.size() != cells) arrowNext.resize(cells);
+        for (int i = 0; i < cells; i++) {
+            int32_t v = (int32_t) plan[i];
+            if (!changed && arrowNext[i] != v) changed = true;
+            arrowNext[i] = v;
+        }
+        if ((int) fastArrow.size() != cells) fastArrow.assign(cells, 0);
+        else std::fill(fastArrow.begin(), fastArrow.end(), 0);
+        for (int i = 0; i < cells; i++) {
+            int32_t nx = arrowNext[i];
+            if (nx >= 0 && nx < cells) {
+                fastArrow[i] = 1;
+                fastArrow[nx] = 1;
+            }
+        }
         pathActive = true;
+        fastHead = fastTail = 0;
         if (changed) signalVersion.fetch_add(1, std::memory_order_relaxed);
     }
 
@@ -234,7 +257,16 @@ struct CircuitRT {
         fastTable.clear();
         pathActive = false;
         arrowNext.clear();
+        fastArrow.clear();
         fastSteps = 0;
+        fastQueue.assign(n, 0);
+        inFastQueue.assign(n, 0);
+        fastHead = fastTail = 0;
+        fastDraining = false;
+    }
+
+    inline bool isFastArrow(int idx) const {
+        return pathActive && idx >= 0 && idx < (int) fastArrow.size() && fastArrow[idx] != 0;
     }
 
     void contributeForwardInitial(int sid, int delta) {
@@ -374,17 +406,45 @@ struct CircuitRT {
                 }
             }
         }
-        if (pathActive && types[targetIdx] == TYPE_ARROW) resolveArrowFast(targetIdx);
+        if (isFastArrow(targetIdx)) resolveArrowFast(targetIdx);
     }
 
+    /**
+     * Путевой режим: стрелка цепочки оценивается сразу в этом такте, её сигнал идёт дальше.
+     * Очередь итеративная (длинные цепочки не переполняют стек), одиночные стрелки
+     * вне цепочек (fastArrow == 0) не ускоряются. Логические блоки ждут следующего такта.
+     */
     void resolveArrowFast(int arrowIdx) {
-        if (++fastSteps > n * 8 + 16) return;
-        bool newState = computeNextState(arrowIdx);
-        if (newState == (signals[arrowIdx] != 0)) return;
-        signals[arrowIdx] = newState ? 1 : 0;
-        states[arrowIdx] = newState ? 1 : 0;
-        signalVersion.fetch_add(1, std::memory_order_relaxed);
-        propagateChange(arrowIdx, newState ? 1 : -1);
+        if (n <= 0) return;
+        if (!inFastQueue[arrowIdx]) {
+            inFastQueue[arrowIdx] = 1;
+            fastQueue[fastTail % n] = arrowIdx;
+            fastTail++;
+        }
+        if (fastDraining) return;
+        fastDraining = true;
+        int limit = n * 8 + 16;
+        while (fastHead < fastTail) {
+            int id = fastQueue[fastHead % n];
+            fastHead++;
+            inFastQueue[id] = 0;
+            if (++fastSteps > limit) {
+                while (fastHead < fastTail) {
+                    int rest = fastQueue[fastHead % n];
+                    fastHead++;
+                    inFastQueue[rest] = 0;
+                }
+                break;
+            }
+            bool newState = computeNextState(id);
+            if (newState == (signals[id] != 0)) continue;
+            signals[id] = newState ? 1 : 0;
+            states[id] = newState ? 1 : 0;
+            signalVersion.fetch_add(1, std::memory_order_relaxed);
+            propagateChange(id, newState ? 1 : -1);
+        }
+        fastHead = fastTail = 0;
+        fastDraining = false;
     }
 
     void propagateChange(int sid, int delta) {
@@ -456,10 +516,13 @@ struct CircuitRT {
         for (int i = 0; i < pc; i++) {
             int id = pending[i];
             bool newState;
-            if (pathActive) {
+            if (isFastArrow(id)) {
+                // Стрелка пути могла переключиться раньше в этом же такте при схлопывании цепочки.
                 newState = computeNextState(id);
                 if (newState == (signals[id] != 0)) continue;
             } else {
+                // Обычные блоки и одиночные стрелки вне цепочек переключаются синхронно:
+                // решение принято в фазе 1, изменения ns в этой же фазе влияют только на следующий такт.
                 newState = signals[id] == 0;
             }
             signals[id] = newState ? 1 : 0;

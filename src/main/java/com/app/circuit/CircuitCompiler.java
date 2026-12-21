@@ -6,8 +6,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 
 /**
- * Компилятор комбинационных интегральных схем в таблицу истинности.
- * Схема с циклом не компилируется. Таблица хранится только в памяти.
+ * Компилятор интегральных схем: комбинационные (и циклы, замаскированные логикой)
+ * сворачиваются в таблицу истинности, схемы с настоящей обратной связью получают
+ * путевой план для цепочек arrow -> arrow. Таблица и план хранятся только в памяти.
  */
 public final class CircuitCompiler {
     public static final class Result {
@@ -33,6 +34,12 @@ public final class CircuitCompiler {
 
     private static final int[] DX = {0, 1, 0, -1};
     private static final int[] DY = {-1, 0, 1, 0};
+
+    /**
+     * Ограничение на попытку доказать комбинационность цикла таблицей истинности:
+     * слишком большая таблица не строится — циклическая схема сразу получает PATH-план.
+     */
+    private static final long CYCLIC_TABLE_MAX_LONGS = 8L * 1024L * 1024L;
 
     private CircuitCompiler() {
     }
@@ -249,13 +256,27 @@ public final class CircuitCompiler {
         int rows = 1 << inCount;
         int portWords = (portCount + 63) / 64;
         long totalLongs = (long) rows * (long) portWords;
+
+        // Для схемы с циклом сразу строим план путей: он дешёвый (O(клеток)) и нужен,
+        // чтобы не пытаться строить огромную таблицу истинности там, где всё равно будет PATH-режим.
+        CircuitPathTable pathPlan = cyclic ? buildPathTable(def, types, dirs, layers, layerSize, w, h) : null;
+        // Итерации сходимости: хватает на цепочки обратной связи до ~4096 клеток,
+        // но не даёт квадратичного времени на больших нестабильных циклах.
+        int maxIter = Math.max(1024, Math.min(4096, Math.max(1, nonEmpty) * 8));
+        if (cyclic && pathPlan != null && totalLongs > CYCLIC_TABLE_MAX_LONGS) {
+            // Цикл с огромной таблицей истинности (например, память): сразу PATH-план,
+            // не пытаясь выделять сотни мегабайт и перебирать все входные наборы.
+            return new Result(null, pathPlan, null);
+        }
         if (totalLongs > Integer.MAX_VALUE - 8) {
+            if (pathPlan != null) return new Result(null, pathPlan, null);
             return error("Truth table is too large");
         }
         long[] table;
         try {
             table = new long[(int) totalLongs];
         } catch (OutOfMemoryError oom) {
+            if (pathPlan != null) return new Result(null, pathPlan, null);
             return error("Not enough memory for truth table");
         }
 
@@ -263,7 +284,6 @@ public final class CircuitCompiler {
         long[] inBits = new long[inCount];
         long[] scratch = cyclic ? new long[n] : null;
         long[] firstFixed = cyclic ? new long[n] : null;
-        int maxIter = Math.max(1024, Math.max(1, nonEmpty) * 8);
         try {
             for (int baseRow = 0; baseRow < rows; baseRow += 64) {
                 int chunk = Math.min(64, rows - baseRow);
@@ -289,8 +309,7 @@ public final class CircuitCompiler {
                         else sig[i] = 0L;
                     }
                     if (!iterateToFixedPoint(sig, scratch, valid, maxIter, n, types, deps, extDeps, inBits)) {
-                        CircuitPathTable plan = buildPathTable(def, types, dirs, layers, layerSize, w, h);
-                        if (plan != null) return new Result(null, plan, null);
+                        if (pathPlan != null) return new Result(null, pathPlan, null);
                         return error("Loop detected: oscillation");
                     }
                     System.arraycopy(sig, 0, firstFixed, 0, n);
@@ -303,15 +322,13 @@ public final class CircuitCompiler {
                         else sig[i] = initSignal[i] ? 0L : -1L;
                     }
                     if (!iterateToFixedPoint(sig, scratch, valid, maxIter, n, types, deps, extDeps, inBits)) {
-                        CircuitPathTable plan = buildPathTable(def, types, dirs, layers, layerSize, w, h);
-                        if (plan != null) return new Result(null, plan, null);
+                        if (pathPlan != null) return new Result(null, pathPlan, null);
                         return error("Loop detected: oscillation");
                     }
                     for (int i = 0; i < n; i++) {
                         if (types[i] == World.TYPE_EMPTY) continue;
                         if (((sig[i] ^ firstFixed[i]) & valid) != 0L) {
-                            CircuitPathTable plan = buildPathTable(def, types, dirs, layers, layerSize, w, h);
-                            if (plan != null) return new Result(null, plan, null);
+                            if (pathPlan != null) return new Result(null, pathPlan, null);
                             return error("Loop detected: stateful feedback");
                         }
                     }
@@ -329,6 +346,7 @@ public final class CircuitCompiler {
                 }
             }
         } catch (OutOfMemoryError oom) {
+            if (pathPlan != null) return new Result(null, pathPlan, null);
             return error("Not enough memory for truth table");
         }
         return new Result(new CircuitFastTable(def, inCount, portCount, portWords, rows, table), null, null);

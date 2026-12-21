@@ -12,6 +12,8 @@ public final class CircuitPathTable {
     public final int cells;
     /** Для каждой клетки: следующая клетка, если обе — arrow и стрелка ведёт в неё; иначе -1. */
     public final int[] arrowNext;
+    /** Стрелки, входящие в цепочку arrow -> arrow (первая, средние и последняя); одиночные — false. */
+    public final boolean[] fastArrow;
     /** Сколько связок arrow -> arrow схлопывается. */
     public final int arrowLinks;
     /** Сколько путей из двух и более стрелок найдено. */
@@ -27,6 +29,20 @@ public final class CircuitPathTable {
         this.arrowLinks = arrowLinks;
         this.chains = chains;
         this.maxChainLen = maxChainLen;
+        boolean[] fast = new boolean[Math.max(0, cells)];
+        for (int i = 0; i < fast.length && i < this.arrowNext.length; i++) {
+            int nx = this.arrowNext[i];
+            if (nx >= 0 && nx < fast.length) {
+                fast[i] = true;
+                fast[nx] = true;
+            }
+        }
+        this.fastArrow = fast;
+    }
+
+    /** Входит ли клетка в цепочку arrow -> arrow (только такие стрелки ускоряются в path-режиме). */
+    public boolean isFastArrow(int idx) {
+        return idx >= 0 && idx < fastArrow.length && fastArrow[idx];
     }
 
     /** Короткая подпись для тоста/маркера. */

@@ -43,6 +43,11 @@ public class CircuitRuntime {
     private CircuitPathTable pathPlan;
     private boolean pathFast = false;
     private int fastSteps = 0;
+    // Итеративная очередь стрелок пути (без рекурсии — длинные цепочки не переполняют стек).
+    private int[] fastQueue;
+    private boolean[] inFastQueue;
+    private int fastHead = 0, fastTail = 0;
+    private boolean fastDraining = false;
 
     public final int[] pinCell;
     public final boolean[] pinIsOut;
@@ -113,6 +118,8 @@ public class CircuitRuntime {
         this.pending = new int[n];
         this.inDirty = new boolean[n];
         this.inNextDirty = new boolean[n];
+        this.fastQueue = new int[n];
+        this.inFastQueue = new boolean[n];
 
         // Начальные вклады от блоков, которые уже включены в снимке (power, text с состоянием t).
         for (int i = 0; i < n; i++) {
@@ -320,11 +327,13 @@ public class CircuitRuntime {
         for (int i = 0; i < pc; i++) {
             int id = pending[i];
             boolean newState;
-            if (pathFast) {
-                // Стрелка могла переключиться раньше в этом же такте при схлопывании пути.
+            if (pathFast && types[id] == World.TYPE_ARROW && pathPlan != null && pathPlan.isFastArrow(id)) {
+                // Стрелка пути могла переключиться раньше в этом же такте при схлопывании цепочки.
                 newState = computeNextState(id);
                 if (newState == signals[id]) continue;
             } else {
+                // Обычные блоки (и одиночные стрелки вне цепочек) переключаются синхронно:
+                // решение принято в фазе 1, изменения ns в этой же фазе влияют только на следующий такт.
                 newState = !signals[id];
             }
             signals[id] = newState;
@@ -503,21 +512,54 @@ public class CircuitRuntime {
                 }
             }
         }
-        if (pathFast && types[targetIdx] == World.TYPE_ARROW) resolveArrowFast(targetIdx);
+        if (pathFast && pathPlan != null && types[targetIdx] == World.TYPE_ARROW
+                && pathPlan.isFastArrow(targetIdx)) {
+            resolveArrowFast(targetIdx);
+        }
     }
 
     /**
-     * Путевой режим: стрелка получает дельту и оценивается сразу в этом же такте;
-     * если она переключилась — её сигнал тут же идёт дальше по цепочке стрелок.
-     * Логические блоки не трогаем: они, как и раньше, ждут следующего такта.
+     * Путевой режим: стрелка цепочки получает дельту и оценивается сразу в этом же такте;
+     * если она переключилась — её сигнал идёт дальше по цепочке. Очередь итеративная,
+     * поэтому длинные цепочки не переполняют стек. Одиночные стрелки вне цепочек
+     * (isFastArrow == false) не ускоряются. Логические блоки ждут следующего такта.
      */
     private void resolveArrowFast(int arrowIdx) {
-        if (++fastSteps > n * 8 + 16) return;
-        boolean newState = computeNextState(arrowIdx);
-        if (newState == signals[arrowIdx]) return;
-        signals[arrowIdx] = newState;
-        states[arrowIdx] = newState;
-        signalVersion++;
-        propagateChange(arrowIdx, newState ? +1 : -1);
+        if (n <= 0) return;
+        if (!inFastQueue[arrowIdx]) {
+            inFastQueue[arrowIdx] = true;
+            fastQueue[fastTail % n] = arrowIdx;
+            fastTail++;
+        }
+        if (fastDraining) return;
+        fastDraining = true;
+        try {
+            int limit = n * 8 + 16;
+            while (fastHead < fastTail) {
+                int id = fastQueue[fastHead % n];
+                fastHead++;
+                inFastQueue[id] = false;
+                if (++fastSteps > limit) {
+                    // Защита от бесконечной гонки в одном такте: остальные стрелки
+                    // уже отмечены в nextDirty и досчитаются на следующем такте.
+                    while (fastHead < fastTail) {
+                        int rest = fastQueue[fastHead % n];
+                        fastHead++;
+                        inFastQueue[rest] = false;
+                    }
+                    break;
+                }
+                boolean newState = computeNextState(id);
+                if (newState == signals[id]) continue;
+                signals[id] = newState;
+                states[id] = newState;
+                signalVersion++;
+                propagateChange(id, newState ? +1 : -1);
+            }
+        } finally {
+            fastHead = 0;
+            fastTail = 0;
+            fastDraining = false;
+        }
     }
 }
