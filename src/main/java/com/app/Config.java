@@ -113,20 +113,36 @@ public class Config {
             Path loc = Paths.get(Config.class.getProtectionDomain()
                     .getCodeSource().getLocation().toURI());
 
-            if (Files.isRegularFile(loc)) {
-                return loc.getParent();
-            } else {
-                Path p = loc;
-                while (p != null) {
-                    if (Files.exists(p.resolve("pom.xml"))
-                            || Files.exists(p.resolve("build.gradle"))
-                            || Files.exists(p.resolve("data"))) {
-                        return p;
-                    }
-                    p = p.getParent();
+            Path start = Files.isRegularFile(loc) ? loc.getParent() : loc;
+            if (start == null) return Paths.get(".").toAbsolutePath().normalize();
+
+            // 1. Project root (Maven/Gradle with data/) always wins over build output folders.
+            // Prevents stale target/data from shadowing the real project data when launched from
+            // IntelliJ (target/classes) or from a jar located in target/.
+            Path p = start;
+            while (p != null) {
+                boolean projectFile = Files.exists(p.resolve("pom.xml"))
+                        || Files.exists(p.resolve("build.gradle"));
+                if (projectFile && Files.exists(p.resolve("data"))) {
+                    return p;
                 }
-                return Paths.get(".").toAbsolutePath().normalize();
+                p = p.getParent();
             }
+
+            // 2. Packaged app: nearest folder with data/ next to the jar or classes.
+            p = start;
+            while (p != null) {
+                if (Files.exists(p.resolve("data"))) {
+                    return p;
+                }
+                p = p.getParent();
+            }
+
+            // 3. Fallback: folder containing the jar/classes, or current directory.
+            if (Files.isRegularFile(loc)) {
+                return start;
+            }
+            return start;
         } catch (Exception e) {
             System.err.println("Failed to resolve base dir: " + e.getMessage());
             return Paths.get(".").toAbsolutePath().normalize();
