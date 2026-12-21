@@ -2,6 +2,8 @@ package com.app.content;
 
 import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitRenderer;
+import com.app.graphics.ColorConfig;
+import com.app.graphics.SpriteManager;
 import javafx.geometry.VPos;
 import javafx.scene.SnapshotParameters;
 import javafx.scene.canvas.Canvas;
@@ -60,12 +62,21 @@ public final class LibraryPreviewRenderer {
         }
     }
 
+    /** Подпись активной палитры: при смене текстурпака кеш превью перерисовывается в новых цветах. */
+    private static String themeSignature() {
+        ColorConfig cc = SpriteManager.getInstance().getColors();
+        if (cc == null) return "";
+        return cc.getBackground() + "|" + cc.getGrid() + "|" + cc.getSignalOn() + "|" + cc.getArrow() + "|"
+                + cc.getGetter() + "|" + cc.getBridge() + "|" + cc.getPeg() + "|" + cc.getPower() + "|"
+                + cc.getNot() + "|" + cc.getOr() + "|" + cc.getAnd() + "|" + cc.getXor() + "|" + cc.getText();
+    }
+
     /** Превью для записи; для локальных рисуется/берётся из кеша, для онлайн-без-локали — null. */
     public static Image get(LibraryEntry e) {
         if (e == null || e.localPath == null || !Files.exists(e.localPath)) return null;
         long stamp = stampOf(e);
         if (stamp < 0) return null;
-        String key = e.key + "|" + e.localPath.toAbsolutePath().normalize();
+        String key = e.key + "|" + e.localPath.toAbsolutePath().normalize() + "|" + themeSignature();
         Cached c = CACHE.get(key);
         if (c != null && c.stamp == stamp) return c.image;
         Image img = render(e);
@@ -110,8 +121,11 @@ public final class LibraryPreviewRenderer {
                     drawPack(gc, e.localPath, e.packColors, LibraryIndex.orderedSprites(e.packSprites));
             }
         } catch (Exception ex) {
-            backdrop(gc, Color.web("#F4F0FF"), Color.web("#303030"));
-            gc.setFill(Color.web("#303030"));
+            ColorConfig cc0 = SpriteManager.getInstance().getColors();
+            Color errBg = cc0 == null ? Color.WHITE : Color.web(cc0.getBackground());
+            Color errGrid = cc0 == null ? Color.BLACK : Color.web(cc0.getGrid());
+            backdrop(gc, errBg, errGrid);
+            gc.setFill(errGrid);
             gc.setFont(Font.font("Monospaced", FontWeight.BOLD, 18));
             gc.setTextAlign(TextAlignment.CENTER);
             gc.setTextBaseline(VPos.CENTER);
@@ -142,8 +156,9 @@ public final class LibraryPreviewRenderer {
     // ---------------- Maps ----------------
 
     private static void drawMap(GraphicsContext gc, Path file) throws Exception {
-        Color bg = Color.web("#F4F0FF");
-        Color grid = Color.web("#303030");
+        ColorConfig cc = SpriteManager.getInstance().getColors();
+        Color bg = Color.web(cc.getBackground());
+        Color grid = Color.web(cc.getGrid());
         backdrop(gc, bg, grid);
         List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
         List<String[][]> allLayers = new ArrayList<>();
@@ -200,9 +215,10 @@ public final class LibraryPreviewRenderer {
         double scale = Math.min(areaW / bw, areaH / bh);
         double drawW = bw * scale, drawH = bh * scale;
         double ox = (W - drawW) / 2.0, oy = (H - drawH) / 2.0;
-        gc.setFill(Color.WHITE);
+        // Панель под картой в цветах активного текстурпака (чуть отличается от фона)
+        gc.setFill(bg.interpolate(grid, 0.05));
         gc.fillRoundRect(ox - 6, oy - 6, drawW + 12, drawH + 12, 10, 10);
-        gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.28));
+        gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.42));
         gc.setLineWidth(1.5);
         gc.strokeRoundRect(ox - 6, oy - 6, drawW + 12, drawH + 12, 10, 10);
         double cell = Math.max(1.0, scale);
@@ -211,32 +227,38 @@ public final class LibraryPreviewRenderer {
             for (int x = minX; x <= maxX && x < row.length; x++) {
                 String b = row[x];
                 if (b == null || b.isEmpty() || b.equals("0")) continue;
-                gc.setFill(blockColor(b));
+                gc.setFill(mapBlockColor(b, cc));
                 gc.fillRect(ox + (x - minX) * scale, oy + (y - minY) * scale, cell * 1.15, cell * 1.15);
             }
         }
     }
 
-    private static Color blockColor(String token) {
-        if (token.startsWith("text_")) return Color.web("#8A8A8A");
-        if (token.equals("power")) return Color.web("#FF2200");
+    /** Цвет блока карты из активного текстурпака. */
+    private static Color mapBlockColor(String token, ColorConfig cc) {
+        if (token.startsWith("text")) return Color.web(cc.getText());
+        if (token.equals("power")) return Color.web(cc.getPower());
         int us = token.indexOf('_');
         String name = us > 0 ? token.substring(0, us) : token;
         switch (name) {
-            case "not": case "and": case "or": case "xor": return Color.web("#BB22FF");
-            case "bridge": return Color.web("#5522FF");
-            case "peg": return Color.web("#55CC22");
-            case "text": return Color.web("#8A8A8A");
-            default: return Color.web("#303030");
+            case "not": return Color.web(cc.getNot());
+            case "and": return Color.web(cc.getAnd());
+            case "or": return Color.web(cc.getOr());
+            case "xor": return Color.web(cc.getXor());
+            case "arrow": return Color.web(cc.getArrow());
+            case "getter": return Color.web(cc.getGetter());
+            case "bridge": return Color.web(cc.getBridge());
+            case "peg": return Color.web(cc.getPeg());
+            case "text": return Color.web(cc.getText());
+            default: return Color.web(cc.getGrid());
         }
     }
 
     // ---------------- Circuits ----------------
 
     private static void drawCircuit(GraphicsContext gc, CircuitDefinition d) {
-        Color bg = Color.web("#FFF2E6");
-        Color grid = Color.web("#303030");
-        backdrop(gc, bg, grid);
+        ColorConfig cc = SpriteManager.getInstance().getColors();
+        // Фон и сетка — в цветах активного текстурпака; сами блоки схемы CircuitRenderer тоже рисует текущей палитрой
+        backdrop(gc, Color.web(cc.getBackground()), Color.web(cc.getGrid()));
         if (d == null) return;
         int bw = d.getBlockWidth(), bh = d.getBlockHeight();
         if (bw <= 0 || bh <= 0) return;

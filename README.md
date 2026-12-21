@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.5.2.zip`.
+2. Распакуй `Logica-Sandbox-2.5.3.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -59,7 +59,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.2.jar
+# → target/Logica-Sandbox-2.5.3.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -425,10 +425,12 @@ Logica-Sandbox/
 подтверждения (диалог `REPLACE / KEEP BOTH / CANCEL`). Без сети используется кэш
 `data/content-cache/index.json`, а локальные элементы продолжают работать.
 
-- **Превью.** Для элементов каталога превью загружаются и кэшируются в `data/content-cache/previews/`.
-  Для локальных карт, схем и паков превью рисуется на лету (карта — по клеткам `.logicmap`, схема —
-  через `CircuitRenderer`, пак — все его PNG-блоки в одну линию прямо на сетке в цветах пака) и
-  кешируется по времени изменения.
+- **Превью.** Для элементов каталога превью загружаются и кэшируются в `data/content-cache/previews/`
+  (показывают сохранённую картинку каталога до скачивания). Для локальных карт, схем и паков превью
+  рисуется на лету в цветах активного текстурпака: карта — по клеткам `.logicmap` (фон, сетка и блоки
+  из текущей палитры), схема — через `CircuitRenderer` на фоне сетки текущей палитры, пак — все его
+  PNG-блоки в одну линию прямо на сетке в цветах пака. Кеш учитывает время изменения файла и активную
+  палитру: при смене текстурпака превью карт и схем сразу перерисовываются.
 - **Текстурпаки.** Карточка показывает превью с блоками на сетке в цветах пака, а панель деталей —
   **все** PNG-спрайты пака (включая дополнительные, например `powalt`) и **все** цвета из `colors.json`.
 - **Реестр.** Что установлено, из какого каталога и с какой версией, хранится в
@@ -464,7 +466,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.2.jar
+# → target/Logica-Sandbox-2.5.3.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -507,14 +509,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.5.2.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.5.3.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.5.2 `
+  --app-version 2.5.3 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.5.2.jar `
+  --main-jar Logica-Sandbox-2.5.3.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `
