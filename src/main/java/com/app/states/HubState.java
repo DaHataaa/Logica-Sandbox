@@ -266,6 +266,7 @@ public class HubState implements State {
     private HBox contextRow;
     private Button updatesChipButton;
     private int totalUpdates = 0;
+    private int scopeUpdates = 0;
     private FlowPane cardsPane;
     private VBox cardsHost;
     private ScrollPane cardsScroll;
@@ -828,13 +829,14 @@ public class HubState implements State {
             Button chip = new Button(of.label + " 0");
             chip.setFocusTraversable(false);
             chip.setOnAction(e -> {
-                if (originFilter == of) return;
+                if (!updatesOnly && originFilter == of) return;
                 originFilter = of;
+                updatesOnly = false;
                 setNotice("", false);
                 onFilterChanged();
             });
-            chip.setOnMouseEntered(e -> { if (originFilter != of) applyOriginChipStyle(chip, of, false, true); });
-            chip.setOnMouseExited(e -> { if (originFilter != of) applyOriginChipStyle(chip, of, false, false); });
+            chip.setOnMouseEntered(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, true); });
+            chip.setOnMouseExited(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, false); });
             originChipButtons.put(of, chip);
             originChipsBox.getChildren().add(chip);
         }
@@ -842,7 +844,7 @@ public class HubState implements State {
         updatesChipButton.setFocusTraversable(false);
         updatesChipButton.setTooltip(new Tooltip("Show only subscribed items with updates available"));
         updatesChipButton.setOnAction(e -> {
-            if (totalUpdates == 0 && !updatesOnly) return;
+            if (scopeUpdates == 0 && !updatesOnly) return;
             updatesOnly = !updatesOnly;
             setNotice("", false);
             onFilterChanged();
@@ -969,6 +971,10 @@ public class HubState implements State {
     // Фильтрация и выбор
     // ============================================================
 
+    /**
+     * Иерархия фильтров: раздел -> тип -> нижний фильтр (происхождение в My library или UPDATES).
+     * Верхний уровень ограничивает нижний, но сам от него не зависит.
+     */
     private List<LibraryEntry> visibleEntries() {
         List<LibraryEntry> out = new ArrayList<>();
         if (index == null) return out;
@@ -976,8 +982,11 @@ public class HubState implements State {
             if (!matchesArea(e, area)) continue;
             if (!matchesKind(e, kindFilter)) continue;
             if (!matchesQuery(e)) continue;
-            if (!matchesOrigin(e)) continue;
-            if (updatesOnly && e.status != LibraryEntry.Status.UPDATE) continue;
+            if (updatesOnly) {
+                if (e.status != LibraryEntry.Status.UPDATE) continue;
+            } else if (!matchesOrigin(e)) {
+                continue;
+            }
             out.add(e);
         }
         return out;
@@ -1027,8 +1036,9 @@ public class HubState implements State {
         if (e == null) return false;
         boolean inArea = (area == Area.ONLINE && e.item != null)
                 || (area == Area.LIBRARY && e.isLocal());
-        return inArea && matchesOrigin(e) && (updatesOnly ? e.status == LibraryEntry.Status.UPDATE : true)
-                && matchesKind(e, kindFilter) && matchesQuery(e);
+        if (!inArea || !matchesKind(e, kindFilter) || !matchesQuery(e)) return false;
+        if (updatesOnly) return e.status == LibraryEntry.Status.UPDATE;
+        return matchesOrigin(e);
     }
 
     private void ensureSelection() {
@@ -1113,14 +1123,13 @@ public class HubState implements State {
         if (headerTitle == null || mode != Mode.LIBRARY) return;
         headerTitle.setText(area.title);
         int shown = visibleEntries().size();
-        int libTotal = 0, onlineTotal = 0, libLocal = 0, libSub = 0, updTotal = 0;
+        int libTotal = 0, onlineTotal = 0, updTotal = 0;
         int[] libKind = new int[KindFilter.values().length];
         int[] onlineKind = new int[KindFilter.values().length];
         if (index != null) {
             for (LibraryEntry e : index.entries) {
                 if (e.isLocal()) {
                     libTotal++;
-                    if (e.item == null) libLocal++; else libSub++;
                     for (KindFilter k : KindFilter.values()) if (matchesKind(e, k)) libKind[k.ordinal()]++;
                 }
                 if (e.item != null) {
@@ -1131,25 +1140,8 @@ public class HubState implements State {
             }
         }
         totalUpdates = updTotal;
-        int areaTotal = area == Area.LIBRARY ? libTotal : onlineTotal;
-        StringBuilder sub = new StringBuilder();
-        if (area == Area.LIBRARY) {
-            sub.append(libTotal).append(libTotal == 1 ? " local file" : " local files");
-            if (libSub > 0) sub.append("   \u00B7   ").append(libSub).append(" subscribed");
-        } else {
-            sub.append(onlineTotal).append(onlineTotal == 1 ? " catalog item" : " catalog items");
-            if (updTotal > 0) sub.append("   \u00B7   ").append(updTotal).append(updTotal == 1 ? " update" : " updates").append(" available");
-        }
-        if (shown != areaTotal || kindFilter != KindFilter.ALL || originFilter != OriginFilter.ALL
-                || updatesOnly || (query != null && !query.isEmpty())) {
-            sub.append("   \u00B7   showing ").append(shown);
-        }
-        headerSubtitle.setText(sub.toString());
 
-        styleAreaButtons();
-        if (adminNavStatus != null) adminNavStatus.setText(AdminSession.isSignedIn() ? "ON" : "OFF");
-
-        // Счётчики разделов и фильтров — всегда общие, независимо от выбранных фильтров.
+        // Верхний уровень: раздел (сайдбар) -> тип (чипы типов). Счётчики не зависят от нижних фильтров.
         setCount(Area.LIBRARY, libTotal);
         setCount(Area.ONLINE, onlineTotal);
         int[] kindCounts = area == Area.LIBRARY ? libKind : onlineKind;
@@ -1159,29 +1151,58 @@ public class HubState implements State {
             chip.setText(k.label + " " + kindCounts[k.ordinal()]);
             applyChipStyle(chip, kindFilter == k, false);
         }
-        int originAll = libTotal, originLocal = libLocal, originSub = libSub;
-        int[] originCounts = {originAll, originLocal, originSub};
-        for (OriginFilter of : OriginFilter.values()) {
-            Button chip = originChipButtons.get(of);
-            if (chip == null) continue;
-            chip.setText(of.label + " " + originCounts[of.ordinal()]);
-            applyOriginChipStyle(chip, of, originFilter == of, false);
+
+        // Нижний уровень считается внутри выбранного раздела и типа: тип влияет на происхождение/обновления,
+        // но происхождение, UPDATES и поиск не меняют счётчики типов и разделов.
+        int scopeAll = 0, scopeLocal = 0, scopeSub = 0, scopeUpd = 0;
+        if (index != null) {
+            for (LibraryEntry e : index.entries) {
+                if (!matchesArea(e, area) || !matchesKind(e, kindFilter)) continue;
+                scopeAll++;
+                if (e.item == null) scopeLocal++; else scopeSub++;
+                if (e.status == LibraryEntry.Status.UPDATE) scopeUpd++;
+            }
         }
+        scopeUpdates = scopeUpd;
+        if (area == Area.LIBRARY) {
+            int[] originCounts = {scopeAll, scopeLocal, scopeSub};
+            for (OriginFilter of : OriginFilter.values()) {
+                Button chip = originChipButtons.get(of);
+                if (chip == null) continue;
+                chip.setText(of.label + " " + originCounts[of.ordinal()]);
+                applyOriginChipStyle(chip, of, !updatesOnly && originFilter == of, false);
+            }
+        }
+        boolean showUpdatesChip = scopeUpd > 0 || updatesOnly;
         if (updatesChipButton != null) {
-            updatesChipButton.setText("UPDATES " + updTotal);
+            updatesChipButton.setText("UPDATES " + scopeUpd);
+            updatesChipButton.setVisible(showUpdatesChip);
+            updatesChipButton.setManaged(showUpdatesChip);
             applyUpdatesChipStyle(updatesOnly, false);
         }
         if (contextRow != null) {
             contextRow.getChildren().clear();
             if (area == Area.LIBRARY) {
                 contextRow.getChildren().addAll(originCaption, originChipsBox);
-                if (updTotal > 0 || updatesOnly) contextRow.getChildren().add(UiKit.spacer());
+                if (showUpdatesChip) contextRow.getChildren().add(UiKit.spacer());
             }
-            if (updTotal > 0 || updatesOnly) contextRow.getChildren().add(updatesChipButton);
+            if (showUpdatesChip) contextRow.getChildren().add(updatesChipButton);
             boolean show = !contextRow.getChildren().isEmpty();
             contextRow.setVisible(show);
             contextRow.setManaged(show);
         }
+
+        // Шапка: общее число раздела (не зависит от фильтров) + сколько показано сейчас.
+        String areaTotalText = area == Area.LIBRARY
+                ? libTotal + (libTotal == 1 ? " local file" : " local files")
+                : onlineTotal + (onlineTotal == 1 ? " catalog item" : " catalog items");
+        boolean filtered = kindFilter != KindFilter.ALL || updatesOnly
+                || (area == Area.LIBRARY && originFilter != OriginFilter.ALL)
+                || (query != null && !query.isEmpty());
+        headerSubtitle.setText(filtered ? areaTotalText + "   \u00B7   showing " + shown : areaTotalText);
+
+        styleAreaButtons();
+        if (adminNavStatus != null) adminNavStatus.setText(AdminSession.isSignedIn() ? "ON" : "OFF");
 
         boolean loading = service.isLoading();
         if (refreshBtn != null) {
@@ -1333,36 +1354,49 @@ public class HubState implements State {
                 addOfflineState();
             } else if (updatesOnly) {
                 boolean none = totalUpdates == 0;
-                Label t = UiKit.label(none ? "Everything is up to date" : "No matching updates", grid, 17, true);
+                Label t = UiKit.label(none ? "Everything is up to date" : "No updates of this type", grid, 17, true);
                 Label s = UiKit.label(none
                                 ? "Subscribed items appear here when the catalog has a newer version."
-                                : "Try another type filter or clear the search.",
+                                : "Other types have updates available. Show all updates or pick another type.",
                         Color.web(colors.getGrid(), 0.58), 11.5, false);
                 s.setWrapText(true);
                 s.setMaxWidth(390);
                 s.setTextAlignment(TextAlignment.CENTER);
-                Button b = UiKit.smallButton("SHOW ALL ITEMS", colors, UiKit.ButtonKind.SECONDARY);
-                b.setOnAction(e -> {
-                    if (searchField != null) searchField.clear();
-                    query = "";
-                    kindFilter = KindFilter.ALL;
-                    originFilter = OriginFilter.ALL;
-                    updatesOnly = false;
-                    onFilterChanged();
-                });
-                stateBox.getChildren().addAll(t, s, b);
+                if (none) {
+                    Button b = UiKit.smallButton("SHOW ALL ITEMS", colors, UiKit.ButtonKind.SECONDARY);
+                    b.setOnAction(e -> {
+                        if (searchField != null) searchField.clear();
+                        query = "";
+                        kindFilter = KindFilter.ALL;
+                        originFilter = OriginFilter.ALL;
+                        updatesOnly = false;
+                        onFilterChanged();
+                    });
+                    stateBox.getChildren().addAll(t, s, b);
+                } else {
+                    Button b = UiKit.smallButton("SHOW ALL TYPES", colors, UiKit.ButtonKind.SECONDARY);
+                    b.setOnAction(e -> {
+                        kindFilter = KindFilter.ALL;
+                        onFilterChanged();
+                    });
+                    stateBox.getChildren().addAll(t, s, b);
+                }
             } else if (area == Area.LIBRARY) {
                 boolean offlineError = !hasCatalog && !catalogLoading;
                 if (originFilter == OriginFilter.LOCAL) {
-                    Label t = UiKit.label("No local-only files here", grid, 17, true);
-                    Label s = UiKit.label("Everything in My library is subscribed to the catalog. Switch to SUBSCRIBED or ALL, or create a new map.",
+                    Label t = UiKit.label("No local-only items here", grid, 17, true);
+                    Label s = UiKit.label("No independent local files match the current filters. Try another type or show all items.",
                             Color.web(colors.getGrid(), 0.58), 11.5, false);
                     s.setWrapText(true);
                     s.setMaxWidth(390);
                     s.setTextAlignment(TextAlignment.CENTER);
-                    Button all = UiKit.smallButton("SHOW ALL IN MY LIBRARY", colors, UiKit.ButtonKind.SECONDARY);
+                    Button all = UiKit.smallButton("SHOW ALL ITEMS", colors, UiKit.ButtonKind.SECONDARY);
                     all.setOnAction(e -> {
+                        if (searchField != null) searchField.clear();
+                        query = "";
+                        kindFilter = KindFilter.ALL;
                         originFilter = OriginFilter.ALL;
+                        updatesOnly = false;
                         onFilterChanged();
                     });
                     Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
@@ -1371,7 +1405,7 @@ public class HubState implements State {
                     row.setAlignment(Pos.CENTER);
                     stateBox.getChildren().addAll(t, s, row);
                 } else if (originFilter == OriginFilter.SUBSCRIBED) {
-                    Label t = UiKit.label("No subscribed items in My library", grid, 17, true);
+                    Label t = UiKit.label("No subscribed items here", grid, 17, true);
                     Label s = UiKit.label("Open Online and press SUBSCRIBE to follow updates — or DOWNLOAD for an independent local copy.",
                             Color.web(colors.getGrid(), 0.58), 11.5, false);
                     s.setWrapText(true);
@@ -1380,6 +1414,7 @@ public class HubState implements State {
                     Button online = UiKit.smallButton("BROWSE ONLINE", colors, UiKit.ButtonKind.SECONDARY);
                     online.setOnAction(e -> {
                         originFilter = OriginFilter.ALL;
+                        updatesOnly = false;
                         area = Area.ONLINE;
                         onFilterChanged();
                     });
@@ -1388,11 +1423,20 @@ public class HubState implements State {
                     HBox row = new HBox(8, online, nb);
                     row.setAlignment(Pos.CENTER);
                     stateBox.getChildren().addAll(t, s, row);
-                } else if (offlineError) {
+                } else if (offlineError && kindFilter == KindFilter.ALL) {
                     addOfflineState();
                     Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
                     nb.setOnAction(e -> showNewMapForm());
                     stateBox.getChildren().add(nb);
+                } else if (kindFilter != KindFilter.ALL) {
+                    Label t = UiKit.label("No items of this type in My library", grid, 17, true);
+                    Label s = UiKit.label("Try another type filter or show all local items.", Color.web(colors.getGrid(), 0.58), 11.5, false);
+                    Button all = UiKit.smallButton("SHOW ALL TYPES", colors, UiKit.ButtonKind.SECONDARY);
+                    all.setOnAction(e -> {
+                        kindFilter = KindFilter.ALL;
+                        onFilterChanged();
+                    });
+                    stateBox.getChildren().addAll(t, s, all);
                 } else {
                     Label t = UiKit.label("Your library is empty", grid, 17, true);
                     Label s = UiKit.label("Download maps, circuits, scripts and texture packs in Online, or create a new map to start building.",
@@ -4991,8 +5035,9 @@ public class HubState implements State {
     }
 
     public void setOriginFilter(OriginFilter of) {
-        if (of == null || originFilter == of) return;
+        if (of == null || (!updatesOnly && originFilter == of)) return;
         originFilter = of;
+        updatesOnly = false;
         onFilterChanged();
     }
 

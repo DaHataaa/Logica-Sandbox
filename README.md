@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.7.0.zip`.
+2. Распакуй `Logica-Sandbox-2.7.1.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -60,7 +60,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.7.0.jar
+# → target/Logica-Sandbox-2.7.1.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -352,9 +352,15 @@ Logica-Sandbox/
   или весь Online). Поиск и чипы типов (`ALL`, `MAPS`, `CIRCUITS`, `SCRIPTS`, `TEXTURE PACKS`)
   работают в каждом разделе; в My library порядок ленты: обновления, затем остальные локальные
   файлы, затем (в Online) доступные — внутри групп по алфавиту, типы перемешаны.
-- **Счётчики всегда общие.** Числа у разделов в сайдбаре, у типов и у фильтра происхождения
-  показывают полное количество элементов и не меняются от выбранного фильтра или поиска; в шапке
-  рядом видно, сколько элементов показано сейчас (`showing N`).
+- **Иерархия и счётчики.** Фильтры идут сверху вниз: раздел (`My library` / `Online`) → тип
+  (`ALL / MAPS / CIRCUITS / SCRIPTS / TEXTURE PACKS`) → нижний фильтр (`ORIGIN` в My library или
+  `UPDATES`). Верхний уровень ограничивает нижний, но сам от него не зависит: число у разделов в
+  сайдбаре всегда общее для раздела; счётчики типов зависят только от раздела и не меняются от
+  выбранного происхождения, `UPDATES` или поиска; счётчики `ALL / LOCAL ONLY / SUBSCRIBED` и
+  `UPDATES` пересчитываются под выбранный тип (например, при `MAPS` видно, сколько именно карт
+  локальные, подписанные или с обновлением). В шапке остаётся общее число раздела, а при активных
+  фильтрах добавляется `showing N` — сколько карточек показано сейчас. Если `UPDATES` выбран, он
+  временно заменяет фильтр происхождения; клик по `ALL / LOCAL ONLY / SUBSCRIBED` возвращает его.
 - **Происхождение LOCAL / ONLINE.** Независимый локальный файл (не связанный с каталогом) — синяя
   лента `LOCAL` и синяя рамка карточки; элемент каталога (доступный онлайн или подписанный) — зелёная
   лента `ONLINE` и зелёная рамка. В сайдбаре памятка `MARKS` (`LOCAL` — only on this PC,
@@ -363,9 +369,9 @@ Logica-Sandbox/
   «Subscribed — catalog v2 is newer than your local copy» и т. п.
 - **Фильтр в My library.** Под чипами типов появляется строка `ORIGIN`: `ALL` — все локальные
   файлы (по умолчанию), `LOCAL ONLY` — только независимые файлы (синие), `SUBSCRIBED` — только
-  подписанные копии каталога (зелёные). Рядом (и в Online) — переключатель `UPDATES`, если есть
-  обновления. Фильтр работает вместе с типом и поиском, действует только в `My library` и
-  запоминается вместе с остальным состоянием хаба.
+  подписанные копии каталога (зелёные). Рядом (и в Online) — переключатель `UPDATES`, если среди
+  элементов выбранного типа есть обновления. Фильтр работает вместе с типом и поиском, действует
+  только в `My library` и запоминается вместе с остальным состоянием хаба.
 - **Независимая копия или подписка.** У доступного элемента онлайн две кнопки: `DOWNLOAD` —
   скачать независимую локальную копию (файл просто появляется в `data/`, в каталоге элемент остаётся
   `AVAILABLE`, никакие обновления к нему не привязываются) и `SUBSCRIBE` — скачать копию и
@@ -532,7 +538,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.7.0.jar
+# → target/Logica-Sandbox-2.7.1.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -575,14 +581,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.7.0.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.7.1.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.7.0 `
+  --app-version 2.7.1 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.7.0.jar `
+  --main-jar Logica-Sandbox-2.7.1.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `
