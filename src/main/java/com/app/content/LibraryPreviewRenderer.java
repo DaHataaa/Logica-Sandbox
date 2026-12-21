@@ -46,6 +46,33 @@ public final class LibraryPreviewRenderer {
 
     private static final Map<String, Cached> CACHE = new HashMap<>();
 
+    private static final class ParsedCached {
+        final long stamp;
+        final Object parsed;
+
+        ParsedCached(long stamp, Object parsed) {
+            this.stamp = stamp;
+            this.parsed = parsed;
+        }
+    }
+
+    /** Разобранная геометрия карты (без привязки к палитре), чтобы перерисовка при смене пака была мгновенной. */
+    public static final class MapShape {
+        final int bw, bh;
+        final int[] xs, ys;
+        final byte[] codes;
+
+        MapShape(int bw, int bh, int[] xs, int[] ys, byte[] codes) {
+            this.bw = bw;
+            this.bh = bh;
+            this.xs = xs;
+            this.ys = ys;
+            this.codes = codes;
+        }
+    }
+
+    private static final Map<String, ParsedCached> PARSED = new HashMap<>();
+
     private LibraryPreviewRenderer() {
     }
 
@@ -79,9 +106,51 @@ public final class LibraryPreviewRenderer {
         String key = e.key + "|" + e.localPath.toAbsolutePath().normalize() + "|" + themeSignature();
         Cached c = CACHE.get(key);
         if (c != null && c.stamp == stamp) return c.image;
-        Image img = render(e);
+        Object parsed = (e.kind == ContentItem.Kind.MAP || e.kind == ContentItem.Kind.CIRCUIT) ? localParsed(e) : null;
+        Image img = render(e, parsed);
         if (img != null) CACHE.put(key, new Cached(stamp, img));
         return img;
+    }
+
+    /**
+     * Превью элемента каталога (без локальной копии) по уже загруженному исходнику:
+     * рисуется текущей палитрой, как и локальные карты/схемы.
+     */
+    public static Image getForItem(LibraryEntry e, Object parsed) {
+        if (e == null || e.item == null || parsed == null) return null;
+        if (e.kind != ContentItem.Kind.MAP && e.kind != ContentItem.Kind.CIRCUIT) return null;
+        String key = "item|" + e.item.key() + "|" + e.item.sha256 + "|" + themeSignature();
+        Cached c = CACHE.get(key);
+        if (c != null) return c.image;
+        Image img = renderParsed(e, parsed);
+        if (img != null) CACHE.put(key, new Cached(1L, img));
+        return img;
+    }
+
+    /** Разбор исходника карты/схемы для превью (безопасно вызывать из фонового потока). */
+    public static Object parseSource(ContentItem.Kind kind, Path file) throws Exception {
+        if (kind == ContentItem.Kind.MAP) return parseMap(file);
+        if (kind == ContentItem.Kind.CIRCUIT) return parseCircuit(file);
+        return null;
+    }
+
+    private static Object localParsed(LibraryEntry e) {
+        long stamp = stampOf(e);
+        String key = "file|" + e.kind + "|" + e.localPath.toAbsolutePath().normalize();
+        synchronized (PARSED) {
+            ParsedCached pc = PARSED.get(key);
+            if (pc != null && pc.stamp == stamp) return pc.parsed;
+        }
+        Object parsed;
+        try {
+            parsed = parseSource(e.kind, e.localPath);
+        } catch (Exception ex) {
+            parsed = null;
+        }
+        synchronized (PARSED) {
+            PARSED.put(key, new ParsedCached(stamp, parsed));
+        }
+        return parsed;
     }
 
     /**
@@ -106,39 +175,62 @@ public final class LibraryPreviewRenderer {
         }
     }
 
-    private static Image render(LibraryEntry e) {
+    private static Image render(LibraryEntry e, Object parsed) {
         Canvas canvas = new Canvas(W, H);
         GraphicsContext gc = canvas.getGraphicsContext2D();
         try {
             switch (e.kind) {
                 case MAP:
-                    drawMap(gc, e.localPath);
+                    drawMapShape(gc, (MapShape) parsed, SpriteManager.getInstance().getColors());
                     break;
                 case CIRCUIT:
-                    drawCircuit(gc, e.circuit != null ? e.circuit : readCircuit(e.localPath));
+                    drawCircuit(gc, (CircuitDefinition) parsed);
                     break;
                 default:
                     drawPack(gc, e.localPath, e.packColors, LibraryIndex.orderedSprites(e.packSprites));
             }
         } catch (Exception ex) {
-            ColorConfig cc0 = SpriteManager.getInstance().getColors();
-            Color errBg = cc0 == null ? Color.WHITE : Color.web(cc0.getBackground());
-            Color errGrid = cc0 == null ? Color.BLACK : Color.web(cc0.getGrid());
-            backdrop(gc, errBg, errGrid);
-            gc.setFill(errGrid);
-            gc.setFont(Font.font("Monospaced", FontWeight.BOLD, 18));
-            gc.setTextAlign(TextAlignment.CENTER);
-            gc.setTextBaseline(VPos.CENTER);
-            gc.fillText(e.displayTitle().toUpperCase(Locale.ROOT), W / 2.0, H / 2.0);
+            drawErrorCard(gc, e);
         }
+        return snapshot(canvas);
+    }
+
+    private static Image renderParsed(LibraryEntry e, Object parsed) {
+        Canvas canvas = new Canvas(W, H);
+        GraphicsContext gc = canvas.getGraphicsContext2D();
+        try {
+            if (e.kind == ContentItem.Kind.MAP) {
+                drawMapShape(gc, (MapShape) parsed, SpriteManager.getInstance().getColors());
+            } else if (e.kind == ContentItem.Kind.CIRCUIT) {
+                drawCircuit(gc, (CircuitDefinition) parsed);
+            }
+        } catch (Exception ex) {
+            drawErrorCard(gc, e);
+        }
+        return snapshot(canvas);
+    }
+
+    private static Image snapshot(Canvas canvas) {
         SnapshotParameters params = new SnapshotParameters();
         WritableImage out = new WritableImage(W, H);
         return canvas.snapshot(params, out);
     }
 
-    private static CircuitDefinition readCircuit(Path p) {
-        try {
-            return new com.google.gson.Gson().fromJson(Files.readString(p, StandardCharsets.UTF_8), CircuitDefinition.class);
+    private static void drawErrorCard(GraphicsContext gc, LibraryEntry e) {
+        ColorConfig cc0 = SpriteManager.getInstance().getColors();
+        Color errBg = cc0 == null ? Color.WHITE : Color.web(cc0.getBackground());
+        Color errGrid = cc0 == null ? Color.BLACK : Color.web(cc0.getGrid());
+        backdrop(gc, errBg, errGrid);
+        gc.setFill(errGrid);
+        gc.setFont(Font.font("Monospaced", FontWeight.BOLD, 18));
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setTextBaseline(VPos.CENTER);
+        gc.fillText(e.displayTitle().toUpperCase(Locale.ROOT), W / 2.0, H / 2.0);
+    }
+
+    private static CircuitDefinition parseCircuit(Path p) {
+        try (java.io.Reader reader = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+            return new com.google.gson.Gson().fromJson(reader, CircuitDefinition.class);
         } catch (Exception e) {
             return null;
         }
@@ -155,11 +247,7 @@ public final class LibraryPreviewRenderer {
 
     // ---------------- Maps ----------------
 
-    private static void drawMap(GraphicsContext gc, Path file) throws Exception {
-        ColorConfig cc = SpriteManager.getInstance().getColors();
-        Color bg = Color.web(cc.getBackground());
-        Color grid = Color.web(cc.getGrid());
-        backdrop(gc, bg, grid);
+    private static MapShape parseMap(Path file) throws Exception {
         List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
         List<String[][]> allLayers = new ArrayList<>();
         List<String[]> rows = null;
@@ -193,7 +281,7 @@ public final class LibraryPreviewRenderer {
                 best = layer;
             }
         }
-        if (best == null) return;
+        if (best == null) return null;
         int h = best.length;
         int w = 0;
         for (String[] row : best) w = Math.max(w, row.length);
@@ -209,11 +297,76 @@ public final class LibraryPreviewRenderer {
                 }
             }
         }
-        if (maxX < 0) return;
+        if (maxX < 0) return null;
         int bw = maxX - minX + 1, bh = maxY - minY + 1;
+        int count = 0;
+        for (int y = minY; y <= maxY; y++) {
+            String[] row = best[y];
+            for (int x = minX; x <= maxX && x < row.length; x++) {
+                String b = row[x];
+                if (b != null && !b.isEmpty() && !b.equals("0")) count++;
+            }
+        }
+        int[] xs = new int[count], ys = new int[count];
+        byte[] codes = new byte[count];
+        int k = 0;
+        for (int y = minY; y <= maxY; y++) {
+            String[] row = best[y];
+            for (int x = minX; x <= maxX && x < row.length; x++) {
+                String b = row[x];
+                if (b == null || b.isEmpty() || b.equals("0")) continue;
+                xs[k] = x - minX;
+                ys[k] = y - minY;
+                codes[k] = blockCode(b);
+                k++;
+            }
+        }
+        return new MapShape(bw, bh, xs, ys, codes);
+    }
+
+    private static byte blockCode(String token) {
+        if (token.startsWith("text")) return 9;
+        if (token.equals("power")) return 8;
+        int us = token.indexOf('_');
+        String name = us > 0 ? token.substring(0, us) : token;
+        switch (name) {
+            case "not": return 0;
+            case "and": return 1;
+            case "or": return 2;
+            case "xor": return 3;
+            case "arrow": return 4;
+            case "getter": return 5;
+            case "bridge": return 6;
+            case "peg": return 7;
+            case "text": return 9;
+            default: return 10;
+        }
+    }
+
+    private static Color mapColorForCode(ColorConfig cc, byte code) {
+        switch (code) {
+            case 0: return Color.web(cc.getNot());
+            case 1: return Color.web(cc.getAnd());
+            case 2: return Color.web(cc.getOr());
+            case 3: return Color.web(cc.getXor());
+            case 4: return Color.web(cc.getArrow());
+            case 5: return Color.web(cc.getGetter());
+            case 6: return Color.web(cc.getBridge());
+            case 7: return Color.web(cc.getPeg());
+            case 8: return Color.web(cc.getPower());
+            case 9: return Color.web(cc.getText());
+            default: return Color.web(cc.getGrid());
+        }
+    }
+
+    private static void drawMapShape(GraphicsContext gc, MapShape shape, ColorConfig cc) {
+        Color bg = Color.web(cc.getBackground());
+        Color grid = Color.web(cc.getGrid());
+        backdrop(gc, bg, grid);
+        if (shape == null || shape.bw <= 0 || shape.bh <= 0) return;
         double areaW = W - 52, areaH = H - 36;
-        double scale = Math.min(areaW / bw, areaH / bh);
-        double drawW = bw * scale, drawH = bh * scale;
+        double scale = Math.min(areaW / shape.bw, areaH / shape.bh);
+        double drawW = shape.bw * scale, drawH = shape.bh * scale;
         double ox = (W - drawW) / 2.0, oy = (H - drawH) / 2.0;
         // Панель под картой в цветах активного текстурпака (чуть отличается от фона)
         gc.setFill(bg.interpolate(grid, 0.05));
@@ -221,35 +374,10 @@ public final class LibraryPreviewRenderer {
         gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.42));
         gc.setLineWidth(1.5);
         gc.strokeRoundRect(ox - 6, oy - 6, drawW + 12, drawH + 12, 10, 10);
-        double cell = Math.max(1.0, scale);
-        for (int y = minY; y <= maxY; y++) {
-            String[] row = best[y];
-            for (int x = minX; x <= maxX && x < row.length; x++) {
-                String b = row[x];
-                if (b == null || b.isEmpty() || b.equals("0")) continue;
-                gc.setFill(mapBlockColor(b, cc));
-                gc.fillRect(ox + (x - minX) * scale, oy + (y - minY) * scale, cell * 1.15, cell * 1.15);
-            }
-        }
-    }
-
-    /** Цвет блока карты из активного текстурпака. */
-    private static Color mapBlockColor(String token, ColorConfig cc) {
-        if (token.startsWith("text")) return Color.web(cc.getText());
-        if (token.equals("power")) return Color.web(cc.getPower());
-        int us = token.indexOf('_');
-        String name = us > 0 ? token.substring(0, us) : token;
-        switch (name) {
-            case "not": return Color.web(cc.getNot());
-            case "and": return Color.web(cc.getAnd());
-            case "or": return Color.web(cc.getOr());
-            case "xor": return Color.web(cc.getXor());
-            case "arrow": return Color.web(cc.getArrow());
-            case "getter": return Color.web(cc.getGetter());
-            case "bridge": return Color.web(cc.getBridge());
-            case "peg": return Color.web(cc.getPeg());
-            case "text": return Color.web(cc.getText());
-            default: return Color.web(cc.getGrid());
+        double fill = Math.max(1.0, scale) * 1.15;
+        for (int i = 0; i < shape.xs.length; i++) {
+            gc.setFill(mapColorForCode(cc, shape.codes[i]));
+            gc.fillRect(ox + shape.xs[i] * scale, oy + shape.ys[i] * scale, fill, fill);
         }
     }
 

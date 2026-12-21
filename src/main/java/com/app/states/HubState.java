@@ -1572,7 +1572,37 @@ public class HubState implements State {
             drawPreviewImage(gc, local, w, h);
         } else {
             ContentItem item = e.item;
-            if (item != null) {
+            boolean drawable = e.kind == ContentItem.Kind.MAP || e.kind == ContentItem.Kind.CIRCUIT;
+            if (item != null && drawable) {
+                // Карты и схемы каталога (даже без локальной копии) рисуем текущей палитрой из исходника;
+                // пока он грузится или недоступен — показываем сохранённую PNG-миниатюру каталога.
+                Object parsed = ContentPreviewLoader.getSource(item);
+                Image themed = parsed == null ? null : LibraryPreviewRenderer.getForItem(e, parsed);
+                if (themed != null) {
+                    drawPreviewImage(gc, themed, w, h);
+                } else {
+                    Image cached = ContentPreviewLoader.getPreview(item);
+                    if (cached != null) {
+                        drawPreviewImage(gc, cached, w, h);
+                    } else {
+                        drawBand(gc, e, w, h);
+                        if (item.preview != null && !item.preview.isEmpty()) {
+                            ContentPreviewLoader.requestPreview(item, loaded -> {
+                                Object p2 = ContentPreviewLoader.getSource(item);
+                                Image t2 = p2 == null ? null : LibraryPreviewRenderer.getForItem(e, p2);
+                                drawPreviewImage(gc, t2 != null ? t2 : loaded, w, h);
+                                drawOriginRibbon(gc, w, h, localOrigin);
+                            });
+                        }
+                    }
+                    ContentPreviewLoader.requestSource(item, (file, parsedNow) -> {
+                        Image t3 = LibraryPreviewRenderer.getForItem(e, parsedNow);
+                        if (t3 == null) return;
+                        drawPreviewImage(gc, t3, w, h);
+                        drawOriginRibbon(gc, w, h, localOrigin);
+                    });
+                }
+            } else if (item != null) {
                 Image cached = ContentPreviewLoader.getPreview(item);
                 if (cached != null) {
                     drawPreviewImage(gc, cached, w, h);

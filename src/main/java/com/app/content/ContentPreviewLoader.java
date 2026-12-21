@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Загрузка PNG-превью карт/схем/паков и спрайтов текстурпаков с кэшированием в
@@ -32,10 +34,23 @@ public final class ContentPreviewLoader {
         void onLoaded(Image image);
     }
 
+    /** Колбэк загрузки исходника карты/схемы для тематического превью (вызывается на FX-потоке). */
+    public interface SourceCallback {
+        void onLoaded(Path file, Object parsed);
+    }
+
     private static final Object LOCK = new Object();
     private static final Map<String, Image> IMAGES = new HashMap<>();
     private static final Map<String, List<Callback>> PENDING = new HashMap<>();
     private static final Set<String> FAILED = new HashSet<>();
+    private static final Map<String, Object> SOURCE_PARSED = new HashMap<>();
+    private static final Map<String, List<SourceCallback>> PENDING_SOURCES = new HashMap<>();
+    private static final Set<String> SOURCE_FAILED = new HashSet<>();
+    private static final ExecutorService SOURCE_POOL = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "logica-preview-source");
+        t.setDaemon(true);
+        return t;
+    });
     private static final HttpClient CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(8))
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -55,11 +70,19 @@ public final class ContentPreviewLoader {
     }
 
     private static String previewKey(ContentItem item) {
-        return "p|" + item.key() + "|" + item.preview;
+        return "p|" + item.key() + "|" + item.preview + "|" + item.version + "|" + item.sha256;
     }
 
     private static String spriteKey(ContentItem pack, String sprite) {
         return "s|" + pack.key() + "|" + pack.sha256 + "|" + sprite;
+    }
+
+    private static String sourceKey(ContentItem item) {
+        return "src|" + item.key() + "|" + item.version + "|" + item.sha256 + "|" + item.size;
+    }
+
+    private static Path sourcesDir() {
+        return Config.getDataDir().resolve("content-cache").resolve("sources");
     }
 
     public static Image getPreview(ContentItem item) {
@@ -79,7 +102,8 @@ public final class ContentPreviewLoader {
         if (item == null || item.preview == null || item.preview.isEmpty()) return;
         String url = ContentService.resourceUrl(item.preview);
         String key = previewKey(item);
-        String cacheName = "p_" + safe(item.kind.name() + "_" + item.id) + "_" + Integer.toHexString(url.hashCode()) + ".png";
+        String cacheName = "p_" + safe(item.kind.name() + "_" + item.id) + "_"
+                + Integer.toHexString((url + "|" + item.version + "|" + item.sha256).hashCode()) + ".png";
         request(key, null, url, cacheName, cb);
     }
 
@@ -102,6 +126,153 @@ public final class ContentPreviewLoader {
         if (file == null || !Files.isRegularFile(file)) return;
         String k = "f|" + file.toAbsolutePath().normalize() + "|" + key;
         request(k, file, "", "unused", cb);
+    }
+
+    // ==================== Исходники карт/схем для тематических превью ====================
+
+    /** Уже разобранный исходник элемента каталога (или null, если ещё не загружен). */
+    public static Object getSource(ContentItem item) {
+        if (item == null) return null;
+        synchronized (LOCK) {
+            return SOURCE_PARSED.get(sourceKey(item));
+        }
+    }
+
+    /**
+     * Загружает (и кеширует на диске) исходник карты/схемы из каталога, проверяя размер и SHA-256,
+     * затем разбирает его для отрисовки превью текущей палитрой. Колбэк — на FX-потоке.
+     */
+    public static void requestSource(ContentItem item, SourceCallback cb) {
+        if (item == null || item.file == null || item.file.isEmpty()) return;
+        if (item.kind != ContentItem.Kind.MAP && item.kind != ContentItem.Kind.CIRCUIT) return;
+        String key = sourceKey(item);
+        Object parsed;
+        boolean callNow = false, fail = false, pending = false;
+        synchronized (LOCK) {
+            parsed = SOURCE_PARSED.get(key);
+            if (parsed != null) {
+                callNow = true;
+            } else if (SOURCE_FAILED.contains(key)) {
+                fail = true;
+            } else if (PENDING_SOURCES.containsKey(key)) {
+                if (cb != null) PENDING_SOURCES.get(key).add(cb);
+                pending = true;
+            } else {
+                List<SourceCallback> list = new ArrayList<>();
+                if (cb != null) list.add(cb);
+                PENDING_SOURCES.put(key, list);
+            }
+        }
+        if (callNow) {
+            fireSource(cb, parsed);
+            return;
+        }
+        if (fail || pending) return;
+        try {
+            SOURCE_POOL.submit(() -> loadSource(item, key));
+        } catch (Exception ex) {
+            failSource(key);
+        }
+    }
+
+    private static void loadSource(ContentItem item, String key) {
+        Path cacheFile = null;
+        try {
+            String ext = item.kind == ContentItem.Kind.MAP ? ".logicmap" : ".logiccircuit";
+            String shaPart = item.sha256 == null ? "" : item.sha256;
+            if (shaPart.length() > 12) shaPart = shaPart.substring(0, 12);
+            String cacheName = "src_" + safe(item.kind.name() + "_" + item.id) + "_" + safe(shaPart) + ext;
+            Path dir = sourcesDir();
+            cacheFile = dir.resolve(cacheName);
+            byte[] bytes = null;
+            if (Files.isRegularFile(cacheFile)) {
+                try {
+                    byte[] cached = Files.readAllBytes(cacheFile);
+                    if (validSourceBytes(item, cached)) bytes = cached;
+                } catch (Exception ignored) {
+                }
+            }
+            if (bytes == null) {
+                bytes = fetchSource(item);
+                if (!validSourceBytes(item, bytes)) throw new IOException("Source size or checksum mismatch");
+                try {
+                    Files.createDirectories(dir);
+                    Path tmp = cacheFile.resolveSibling(cacheFile.getFileName().toString() + ".tmp-" + System.nanoTime());
+                    Files.write(tmp, bytes);
+                    try {
+                        Files.move(tmp, cacheFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    } catch (IOException ex) {
+                        Files.move(tmp, cacheFile, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            Object parsed = LibraryPreviewRenderer.parseSource(item.kind, cacheFile);
+            if (parsed == null) throw new IOException("Could not parse preview source");
+            final Object p = parsed;
+            Platform.runLater(() -> finishSource(key, p));
+        } catch (Throwable ex) {
+            Platform.runLater(() -> failSource(key));
+        }
+    }
+
+    private static boolean validSourceBytes(ContentItem item, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return false;
+        if (item.size > 0 && bytes.length != item.size) return false;
+        if (item.sha256 != null && !item.sha256.isEmpty()) {
+            String sha = ContentState.sha256Bytes(bytes);
+            if (!sha.equalsIgnoreCase(item.sha256)) return false;
+        }
+        return true;
+    }
+
+    private static byte[] fetchSource(ContentItem item) throws Exception {
+        String url = ContentService.resourceUrl(item.file);
+        URI uri = URI.create(url);
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if ("file".equals(scheme)) {
+            if (!ContentService.indexUrl().startsWith("file:")) throw new IOException("Unexpected download URL");
+            return Files.readAllBytes(Path.of(uri));
+        }
+        if (!"https".equals(scheme)) throw new IOException("Unsupported download URL");
+        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+        if (!(host.equals("github.com") || host.endsWith(".githubusercontent.com"))) {
+            throw new IOException("Unexpected download host");
+        }
+        HttpRequest req = HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofSeconds(40))
+                .header("User-Agent", "Logica-Sandbox/" + com.app.AppVersion.current())
+                .GET()
+                .build();
+        HttpResponse<byte[]> resp = CLIENT.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        if (resp.statusCode() != 200) throw new IOException("HTTP " + resp.statusCode());
+        return resp.body();
+    }
+
+    private static void finishSource(String key, Object parsed) {
+        List<SourceCallback> cbs;
+        synchronized (LOCK) {
+            cbs = PENDING_SOURCES.remove(key);
+            SOURCE_PARSED.put(key, parsed);
+        }
+        if (cbs != null) {
+            for (SourceCallback cb : cbs) fireSource(cb, parsed);
+        }
+    }
+
+    private static void failSource(String key) {
+        synchronized (LOCK) {
+            PENDING_SOURCES.remove(key);
+            SOURCE_FAILED.add(key);
+        }
+    }
+
+    private static void fireSource(SourceCallback cb, Object parsed) {
+        if (cb == null || parsed == null) return;
+        try {
+            cb.onLoaded(null, parsed);
+        } catch (Exception ignored) {
+        }
     }
 
     private static void request(String key, Path localFile, String url, String cacheName, Callback cb) {
@@ -227,6 +398,7 @@ public final class ContentPreviewLoader {
     public static void clearFailures() {
         synchronized (LOCK) {
             FAILED.clear();
+            SOURCE_FAILED.clear();
         }
     }
 }
