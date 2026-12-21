@@ -39,12 +39,13 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.7.2.zip`.
+2. Распакуй `Logica-Sandbox-2.7.3.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
-В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и
-классический текстурпак **`Classic`**. Остальные карты, схемы, скрипты и паки появляются в `data/`
-после скачивания из раздела `Online`.
+В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и базовые
+звуки/справочник. Текстурпаков в `data/texturepacks/` нет вообще: тема по умолчанию **`Classic`**
+встроена в приложение (спрайты и палитра хранятся в коде), а все текстурпаки — включая `Classic` —
+и остальные карты, схемы и скрипты лежат в каталоге `Online` и скачиваются по кнопке.
 
 ### Из исходников
 
@@ -60,7 +61,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.7.2.jar
+# → target/Logica-Sandbox-2.7.3.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -295,7 +296,7 @@ data/
 ├─ circuits/            библиотека схем <Название>.logiccircuit
 ├─ scripts/             скрипты *.logicscript
 ├─ sfx/                 звуки *.wav
-└─ texturepacks/        текстурпаки
+└─ texturepacks/        локальные текстурпаки (появляются только после скачивания из Online)
 ```
 
 Основные ключи `config.json`: `window_width`, `window_height`, `fullscreen`, `simulation_speed`
@@ -480,8 +481,10 @@ Logica-Sandbox/
 `data/circuits/`, скрипты в `data/scripts/`, паки в `data/texturepacks/` и не перезаписывает
 пользовательские файлы без подтверждения (диалог `REPLACE / KEEP BOTH / CANCEL`). Без сети
 используется кэш `data/content-cache/index.json`, а локальные элементы продолжают работать.
-В чистой релизной сборке из контента поставляются только карта `QUICK GUIDE` и классический
-текстурпак; остальные карты, схемы, скрипты и паки скачиваются из раздела `Online`.
+В чистой релизной сборке и в локальной папке `data/texturepacks/` нет ни одного текстурпака:
+из контента поставляется только карта `QUICK GUIDE`, а все паки (включая `Classic`), карты, схемы
+и скрипты скачиваются из раздела `Online`. Пока локальных паков нет, приложение рисует интерфейс
+и блоки встроенной темой `Classic` — без создания пустых папок в `data/texturepacks/`.
 
 - **Две операции скачивания.** `DOWNLOAD` просто сохраняет файл в `data/` — это независимая
   локальная копия, она не связана с каталогом и не получает обновлений. `SUBSCRIBE` сохраняет файл
@@ -501,6 +504,8 @@ Logica-Sandbox/
   превью всех карт, схем и скриптов сразу перерисовываются.
 - **Текстурпаки.** Карточка показывает превью с блоками на сетке в цветах пака, а панель деталей —
   **все** PNG-спрайты пака (включая дополнительные, если они есть в паке) и **все** цвета из `colors.json`.
+  Скачанный пак сохраняется в `data/texturepacks/<Имя>` и применяется кнопкой `APPLY TEXTURE PACK`;
+  при удалении локальных паков приложение возвращается к встроенной теме `Classic`.
 - **Реестр подписок.** Подписки (элементы, для которых нажали `SUBSCRIBE` или опубликовали файл
   из хаба) хранятся в `data/content-state.json`; независимые локальные файлы туда не записываются.
   Локальные изменения подписанной копии определяются по SHA-256, `RESET TO REPOSITORY` возвращает
@@ -541,7 +546,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.7.2.jar
+# → target/Logica-Sandbox-2.7.3.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -584,14 +589,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.7.2.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.7.3.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.7.2 `
+  --app-version 2.7.3 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.7.2.jar `
+  --main-jar Logica-Sandbox-2.7.3.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

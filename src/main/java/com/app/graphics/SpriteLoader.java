@@ -14,16 +14,15 @@ public class SpriteLoader {
     public static Sprite loadSprite(String texpackName, String spriteName) {
         Path path = Config.getDataDir()
                 .resolve("texturepacks")
-                .resolve(texpackName)
+                .resolve(texpackName == null ? DefaultTheme.PACK_NAME : texpackName)
                 .resolve(spriteName + ".png");
 
-        try {
-            File file = path.toFile();
-            if (!file.exists()) {
-                System.err.println("Sprite not found: " + path);
-                return createPlaceholder(spriteName, 16);
-            }
+        File file = path.toFile();
+        if (!file.exists()) {
+            return builtInOrPlaceholder(spriteName);
+        }
 
+        try {
             Image image = new Image("file:" + path);
             int width = (int) image.getWidth();
             int height = (int) image.getHeight();
@@ -40,9 +39,18 @@ public class SpriteLoader {
             return new Sprite(spriteName, pixels, width, height);
 
         } catch (Exception e) {
-            System.err.println("Failed to load sprite: " + path + " (" + e.getMessage() + ")");
-            return createPlaceholder(spriteName, 16);
+            return builtInOrPlaceholder(spriteName);
         }
+    }
+
+    /** Встроенный спрайт Classic (без файлов в data/texturepacks) или заглушка для неизвестного имени. */
+    private static Sprite builtInOrPlaceholder(String spriteName) {
+        int[] builtIn = DefaultTheme.sprite(spriteName);
+        if (builtIn != null) {
+            return new Sprite(spriteName, builtIn, DefaultTheme.SIZE, DefaultTheme.SIZE);
+        }
+        System.err.println("Sprite not found: " + spriteName);
+        return createPlaceholder(spriteName, 16);
     }
 
     private static Sprite createPlaceholder(String name, int size) {

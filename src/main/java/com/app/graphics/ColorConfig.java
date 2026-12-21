@@ -10,43 +10,43 @@ import java.nio.file.*;
 
 public class ColorConfig {
     @SerializedName("author")
-    private String author = "Unknown";
+    private String author = "Danila Khatuncev";
 
     @SerializedName("background")
     private String background = "#FFFFFF";
 
     @SerializedName("grid")
-    private String grid = "#000000";
+    private String grid = "#303030";
 
     @SerializedName("signal_on")
-    private String signalOn = "#00FF00";
+    private String signalOn = "#FFAA55";
 
     @SerializedName("arrow")
-    private String arrow = "#FFAA00";
+    private String arrow = "#000000";
 
     @SerializedName("getter")
-    private String getter = "#FFAA00";
+    private String getter = "#000000";
 
     @SerializedName("bridge")
-    private String bridge = "#44AAFF";
+    private String bridge = "#5522FF";
 
     @SerializedName("peg")
-    private String peg = "#44AAFF";
+    private String peg = "#55CC22";
 
     @SerializedName("not")
-    private String not = "#FF4444";
+    private String not = "#BB22FF";
 
     @SerializedName("or")
-    private String or = "#FF44FF";
+    private String or = "#BB22FF";
 
     @SerializedName("and")
-    private String and = "#44FF44";
+    private String and = "#BB22FF";
 
     @SerializedName("xor")
-    private String xor = "#FFFF44";
+    private String xor = "#BB22FF";
 
     @SerializedName("power")
-    private String power = "#FF6600";
+    private String power = "#FF2200";
 
     @SerializedName("text")
     private String text = "#000000";

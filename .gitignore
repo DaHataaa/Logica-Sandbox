@@ -40,9 +40,20 @@ build/
 ### Native / runtime ###
 data/native/
 data/sfx/generated/
+data/config.json
+data/styles.css
+data/content-cache/
+data/content-state.json
 native/_pydeps/
 native/build/
 __pycache__/
 *.pyc
 hs_err_pid*.log
 replay_pid*.log
+
+### Local content (downloaded from catalog / user files) ###
+data/texturepacks/
+data/circuits/
+data/scripts/
+data/maps/*
+!data/maps/QUICK GUIDE.logicmap

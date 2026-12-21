@@ -18,38 +18,30 @@ public class TexturepackManager {
     }
 
     public void loadTexturepack(String name) {
-        // Если папки нет — создаём, чтобы не падало при старте
-        Path packDir = TEXTUREPACKS_DIR.resolve(name);
-        if (!Files.exists(packDir)) {
-            try {
-                Files.createDirectories(packDir);
-            } catch (IOException e) {
-                System.err.println("Failed to create texpack dir: " + e.getMessage());
-            }
-        }
+        // Ничего не создаём в data/texturepacks: если локального пака нет,
+        // используется встроенная тема Classic (её спрайты и палитра хранятся в коде).
+        String requested = name == null ? "" : name.trim();
+        String chosen = requested.isEmpty() ? DefaultTheme.PACK_NAME : requested;
+        Path packDir = TEXTUREPACKS_DIR.resolve(chosen);
+        boolean local = Files.isDirectory(packDir) && Files.isRegularFile(packDir.resolve("colors.json"));
+        if (!local) chosen = DefaultTheme.PACK_NAME;
 
-        this.currentTexturepack = name;
-        this.colors = ColorConfig.load(name);
-        Config.getInstance().setCurrentTexturepack(name);
-        Config.getInstance().save();
-        System.out.println("Loaded texturepack: " + name);
+        this.currentTexturepack = chosen;
+        this.colors = ColorConfig.load(chosen);
+        Config.getInstance().setCurrentTexturepack(chosen);
+        System.out.println("Loaded texturepack: " + chosen + (local ? "" : " (built-in)"));
     }
 
     public List<String> getAvailableTexturepacks() {
         List<String> texpacks = new ArrayList<>();
-
-        try {
-            if (!Files.exists(TEXTUREPACKS_DIR)) {
-                Files.createDirectories(TEXTUREPACKS_DIR);
-            }
-            try (java.util.stream.Stream<Path> stream = Files.list(TEXTUREPACKS_DIR)) {
-                stream.filter(Files::isDirectory)
-                        .forEach(p -> texpacks.add(p.getFileName().toString()));
-            }
+        if (!Files.isDirectory(TEXTUREPACKS_DIR)) return texpacks;
+        try (java.util.stream.Stream<Path> stream = Files.list(TEXTUREPACKS_DIR)) {
+            stream.filter(Files::isDirectory)
+                    .filter(p -> Files.isRegularFile(p.resolve("colors.json")))
+                    .forEach(p -> texpacks.add(p.getFileName().toString()));
         } catch (IOException e) {
             System.err.println("Failed to list texturepacks: " + e.getMessage());
         }
-
         return texpacks;
     }
 
