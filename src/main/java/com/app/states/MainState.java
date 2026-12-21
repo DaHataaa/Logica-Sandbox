@@ -2097,13 +2097,14 @@ public class MainState implements State {
             double y = sb[1] - th - 6.0;
             if (y < 4.0) y = Math.min(ch - th - 4.0, sb[3] + 6.0);
             gc.setGlobalAlpha(alpha);
-            gc.setFill(Color.web("#10161e", 0.94));
-            gc.fillRoundRect(x, y, tw, th, 6, 6);
             ColorConfig colors = SpriteManager.getInstance().getColors();
+            Color toastBg = Color.web(colors.getBackground()).interpolate(Color.web(colors.getGrid()), 0.08);
+            gc.setFill(Color.color(toastBg.getRed(), toastBg.getGreen(), toastBg.getBlue(), 0.96));
+            gc.fillRoundRect(x, y, tw, th, 6, 6);
             gc.setStroke(Color.web(colors.getPower(), 0.9));
             gc.setLineWidth(1.2);
             gc.strokeRoundRect(x + 0.5, y + 0.5, tw - 1.0, th - 1.0, 6, 6);
-            gc.setFill(Color.web("#f2f7fb"));
+            gc.setFill(UiKit.readableOn(toastBg, Color.web(colors.getGrid()), 4.8));
             gc.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
             gc.setTextBaseline(javafx.geometry.VPos.CENTER);
             gc.fillText(fastToastText, x + 9.0, y + th / 2.0 + 0.5);

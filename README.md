@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.6.0.zip`.
+2. Распакуй `Logica-Sandbox-2.6.1.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -59,7 +59,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.6.0.jar
+# → target/Logica-Sandbox-2.6.1.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -384,7 +384,10 @@ Logica-Sandbox/
 - **Живая смена темы.** `APPLY TEXTURE PACK` сразу перекрашивает всё окно, пересобирает стили
   и сохраняет выбор, поиск и прокрутку. В тёмных паках (`Neon`, `gost`) текст, кнопки и подписи
   хаба, настроек, диалогов и редактора схем автоматически осветляются до контрастного цвета,
-  а цвета блоков в превью и палитра пака остаются исходными.
+  а цвета блоков в превью и палитра пака остаются исходными. Все элементы интерфейса, тосты,
+  рамки, теги и подписи (включая пометку `PATH` путевого fast-режима) строятся из цветов
+  активного текстурпака — при необходимости они только осветляются или затемняются для
+  контраста, без подстановки фиксированных цветов.
 - **Возврат туда, откуда пришли.** Хаб запоминает раздел, фильтр типа и происхождения, поиск,
   выбранный элемент и прокрутку: если выйти в карту и нажать в ней `ESC`, откроется тот же раздел
   с тем же выбором. Возврат из настроек и встроенного редактора схем тоже сохраняет прокрутку
@@ -502,7 +505,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.6.0.jar
+# → target/Logica-Sandbox-2.6.1.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -545,14 +548,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.6.0.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.6.1.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.6.0 `
+  --app-version 2.6.1 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.6.0.jar `
+  --main-jar Logica-Sandbox-2.6.1.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

@@ -84,7 +84,7 @@ public class ContextMenuPopup {
                         "-fx-border-width: 2;" +
                         "-fx-border-radius: 8;" +
                         "-fx-background-radius: 8;" +
-                        "-fx-effect: dropshadow(gaussian, rgba(0,0,0,0.28), 18, 0.15, 0, 4);"
+                        "-fx-effect: dropshadow(gaussian, " + UiKit.rgba(javafx.scene.paint.Color.web(colors.getGrid()), 0.35) + ", 18, 0.15, 0, 4);"
         );
 
         Popup popup = new Popup();

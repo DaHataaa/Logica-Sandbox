@@ -250,19 +250,38 @@ public final class UiKit {
         return (hi + 0.05) / (lo + 0.05);
     }
 
-    /** Тёмный или светлый текст, который лучше всего читается на заливке fill. */
+    /**
+     * Контрастный текст для заливки fill: берём цвет сетки активного текстурпака
+     * и при необходимости осветляем/затемняем его до читаемого — без подстановки
+     * посторонних фиксированных цветов.
+     */
     public static Color contrastOn(Color fill) {
-        Color dark = Color.web("#101010");
-        return contrast(fill, dark) >= contrast(fill, Color.WHITE) ? dark : Color.WHITE;
+        if (fill == null) return Color.WHITE;
+        Color base = Color.WHITE;
+        try {
+            ColorConfig cc = SpriteManager.getInstance().getColors();
+            if (cc != null) {
+                Color grid = Color.web(cc.getGrid());
+                base = grid;
+            }
+        } catch (Exception ignored) {
+        }
+        return readableOn(fill, base, 4.6);
     }
 
-    /** Ближайший к fg цвет, читаемый на фоне bg (контраст не ниже minContrast). */
+    /** Ближайший к fg цвет, читаемый на фоне bg (контраст не ниже minContrast); меняет яркость fg, не подменяя его. */
     public static Color readableOn(Color bg, Color fg, double minContrast) {
         if (bg == null) return fg;
         if (fg == null) return contrastOn(bg);
         if (contrast(bg, fg) >= minContrast) return fg;
-        Color white = Color.WHITE, black = Color.BLACK;
-        Color target = contrast(bg, white) >= contrast(bg, black) ? white : black;
+        Color light = fg.interpolate(Color.WHITE, 0.82);
+        Color dark = fg.interpolate(Color.BLACK, 0.82);
+        Color target = contrast(bg, light) >= contrast(bg, dark) ? light : dark;
+        if (contrast(bg, target) < minContrast) {
+            Color toWhite = fg.interpolate(Color.WHITE, 1.0);
+            Color toBlack = fg.interpolate(Color.BLACK, 1.0);
+            target = contrast(bg, toWhite) >= contrast(bg, toBlack) ? toWhite : toBlack;
+        }
         Color best = target;
         for (int i = 1; i <= 24; i++) {
             Color m = fg.interpolate(target, i / 24.0);
