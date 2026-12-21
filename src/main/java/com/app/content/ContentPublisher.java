@@ -1,0 +1,1040 @@
+package com.app.content;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+/**
+ * Публикация локальных карт, схем и текстурпаков в репозиторий каталога
+ * (DaHataaa/Logica-Sandbox-Content) одним атомарным коммитом через GitHub Git Data API.
+ *
+ * Клиент формирует те же файлы, что описаны в tools/build_index.py:
+ *  - сам файл(ы) контента;
+ *  - sidecar <Имя>.meta.json с метаданными;
+ *  - превью 640x260 PNG (previews/<kind>/<Имя>.png);
+ *  - обновлённый index.json (с проверкой и той же сортировкой, что в build_index.py).
+ *
+ * Безопасность обеспечивается на стороне GitHub: без действующего токена с правом записи
+ * в репозиторий коммит невозможен. Здесь дополнительно проверяются размеры, пути, формат
+ * контента и метаданных, чтобы нельзя было испортить каталог.
+ */
+public final class ContentPublisher {
+    public interface ProgressListener {
+        void onProgress(double fraction, String message);
+    }
+
+    public static final class Meta {
+        public String title = "";
+        public String description = "";
+        public String author = "";
+        public List<String> tags = new ArrayList<>();
+        public int version = 1;
+    }
+
+    public static final class Result {
+        public final String itemKey;
+        public final String id;
+        public final String title;
+        public final int version;
+        public final String commitSha;
+        public final String indexJson;
+
+        Result(String itemKey, String id, String title, int version, String commitSha, String indexJson) {
+            this.itemKey = itemKey;
+            this.id = id;
+            this.title = title;
+            this.version = version;
+            this.commitSha = commitSha;
+            this.indexJson = indexJson;
+        }
+    }
+
+    static final long MAX_SINGLE_FILE = 48L * 1024 * 1024;
+    static final long MAX_PACK_TOTAL = 32L * 1024 * 1024;
+    static final int MAX_PACK_FILES = 200;
+    static final int MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+    static final long MAX_INDEX_BYTES = 8L * 1024 * 1024;
+
+    static final String[] REQUIRED_SPRITES = ContentInstaller.REQUIRED_SPRITES;
+    static final String[] REQUIRED_COLORS = {
+            "background", "grid", "signal_on", "arrow", "getter", "bridge", "peg",
+            "power", "not", "or", "and", "xor", "text"
+    };
+    private static final Pattern HEX = Pattern.compile("^#[0-9A-Fa-f]{6}$");
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+
+    private ContentPublisher() {
+    }
+
+    // ============================================================
+    // Публичный API
+    // ============================================================
+
+    public static Result publish(ContentItem.Kind kind, LibraryEntry entry, Meta meta, byte[] previewPng,
+                                 ProgressListener listener) throws Exception {
+        String token = AdminSession.token();
+        if (token == null) throw new IOException("Admin mode is not enabled. Enter the admin code first.");
+        Prepared p = prepare(kind, entry, meta, previewPng);
+        GitHubApi api = new GitHubApi(token);
+        String repo = "/repos/" + ContentService.REPO;
+        progress(listener, 0.03, "Connecting to GitHub...");
+
+        IOException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                JsonObject ref = api.getJson(repo + "/git/ref/heads/main");
+                String headSha = ref.getAsJsonObject("object").get("sha").getAsString();
+                JsonObject commit = api.getJson(repo + "/git/commits/" + headSha);
+                String treeSha = commit.getAsJsonObject("tree").get("sha").getAsString();
+                JsonObject treeResp = api.getJson(repo + "/git/trees/" + treeSha + "?recursive=1");
+                Map<String, String> existing = new HashMap<>();
+                JsonArray treeArr = treeResp.getAsJsonArray("tree");
+                if (treeArr != null) {
+                    for (JsonElement el : treeArr) {
+                        if (el == null || !el.isJsonObject()) continue;
+                        JsonObject o = el.getAsJsonObject();
+                        if (optString(o, "type").equals("blob")) {
+                            existing.put(optString(o, "path"), optString(o, "sha"));
+                        }
+                    }
+                }
+
+                String indexText = "{\"schema\":1,\"maps\":[],\"circuits\":[],\"texturepacks\":[]}";
+                if (existing.containsKey("index.json")) {
+                    JsonObject blob = api.getJson(repo + "/git/blobs/" + existing.get("index.json"));
+                    indexText = decodeBlobText(blob);
+                    if (indexText.getBytes(StandardCharsets.UTF_8).length > MAX_INDEX_BYTES) {
+                        throw new IOException("Catalog index.json is too large.");
+                    }
+                }
+                String newIndexText = mergeIndex(indexText, p, existing);
+                byte[] indexBytes = newIndexText.getBytes(StandardCharsets.UTF_8);
+
+                progress(listener, 0.12, "Uploading files...");
+                List<FileBlob> toUpload = new ArrayList<>(p.blobs);
+                toUpload.add(new FileBlob("index.json", indexBytes));
+                JsonArray treeEntries = new JsonArray();
+                int done = 0;
+                for (FileBlob fb : toUpload) {
+                    final double frac = 0.12 + 0.62 * done / Math.max(1, toUpload.size());
+                    progress(listener, frac, "Uploading " + baseName(fb.path) + " (" + (done + 1) + "/" + toUpload.size() + ")");
+                    JsonObject body = new JsonObject();
+                    body.addProperty("content", Base64.getEncoder().encodeToString(fb.data));
+                    body.addProperty("encoding", "base64");
+                    JsonObject br = api.postJson(repo + "/git/blobs", body);
+                    String sha = br.has("sha") ? optString(br, "sha") : "";
+                    if (sha.isEmpty()) throw new IOException("GitHub did not return a blob id.");
+                    JsonObject te = new JsonObject();
+                    te.addProperty("path", fb.path);
+                    te.addProperty("mode", "100644");
+                    te.addProperty("type", "blob");
+                    te.addProperty("sha", sha);
+                    treeEntries.add(te);
+                    done++;
+                }
+
+                Set<String> newPaths = new HashSet<>(p.newPaths);
+                newPaths.add("index.json");
+                for (String old : p.managedOldPaths) {
+                    if (!newPaths.contains(old) && existing.containsKey(old)) {
+                        JsonObject te = new JsonObject();
+                        te.addProperty("path", old);
+                        te.addProperty("mode", "100644");
+                        te.addProperty("type", "blob");
+                        te.add("sha", JsonNull.INSTANCE);
+                        treeEntries.add(te);
+                    }
+                }
+
+                progress(listener, 0.82, "Creating commit...");
+                JsonObject treeBody = new JsonObject();
+                treeBody.addProperty("base_tree", treeSha);
+                treeBody.add("tree", treeEntries);
+                JsonObject newTree = api.postJson(repo + "/git/trees", treeBody);
+                String newTreeSha = optString(newTree, "sha");
+                if (newTreeSha.isEmpty()) throw new IOException("GitHub did not return a tree id.");
+
+                JsonObject commitBody = new JsonObject();
+                commitBody.addProperty("message", commitMessage(p));
+                commitBody.addProperty("tree", newTreeSha);
+                JsonArray parents = new JsonArray();
+                parents.add(headSha);
+                commitBody.add("parents", parents);
+                JsonObject newCommit = api.postJson(repo + "/git/commits", commitBody);
+                String newCommitSha = optString(newCommit, "sha");
+                if (newCommitSha.isEmpty()) throw new IOException("GitHub did not return a commit id.");
+
+                progress(listener, 0.93, "Updating branch...");
+                JsonObject patch = new JsonObject();
+                patch.addProperty("sha", newCommitSha);
+                patch.addProperty("force", false);
+                try {
+                    api.patchJson(repo + "/git/refs/heads/main", patch);
+                } catch (GitHubApi.ApiException ex) {
+                    if (ex.status == 422 || ex.status == 409) {
+                        last = new IOException("Repository changed while publishing, retrying...");
+                        if (attempt < 3) {
+                            Thread.sleep(400L * attempt);
+                            continue;
+                        }
+                        throw new IOException("Repository changed concurrently. Please try again.");
+                    }
+                    throw ex;
+                }
+                progress(listener, 1.0, "Published");
+                return new Result(p.itemKey(), p.id, p.title, p.version, newCommitSha, newIndexText);
+            } catch (GitHubApi.ApiException ex) {
+                throw new IOException(ex.userMessage());
+            }
+        }
+        throw last != null ? last : new IOException("Publish failed.");
+    }
+
+    /** Текст кнопки/описания: какие файлы уйдут в репозиторий. */
+    public static String describeTarget(LibraryEntry e) {
+        if (e == null) return "";
+        switch (e.kind) {
+            case MAP:
+                return (e.item != null ? e.item.file : "maps/" + pyQuote(e.localFile)) + " + meta + preview";
+            case CIRCUIT:
+                return (e.circuit != null && e.circuit.name != null && !e.circuit.name.trim().isEmpty()
+                        ? "circuits/" + pyQuote(sanitizeFilename(e.circuit.name.trim()) + ".logiccircuit")
+                        : "circuits/" + pyQuote(e.localFile)) + " + meta + preview";
+            default:
+                int n = 0;
+                if (e.localPath != null && Files.isDirectory(e.localPath)) {
+                    try (Stream<Path> s = Files.walk(e.localPath)) {
+                        n = (int) s.filter(Files::isRegularFile).count();
+                    } catch (Exception ignored) {
+                    }
+                }
+                return (e.item != null ? e.item.dir : "texturepacks/" + pyQuote(e.localFile)) + "/ (" + n + " files) + meta + preview";
+        }
+    }
+
+    // ============================================================
+    // Подготовка и проверка
+    // ============================================================
+
+    static final class FileBlob {
+        final String path;
+        final byte[] data;
+
+        FileBlob(String path, byte[] data) {
+            this.path = path;
+            this.data = data;
+        }
+    }
+
+    static final class Prepared {
+        ContentItem.Kind kind;
+        boolean update;
+        String existingId;
+        String id = "";
+        String name = "";
+        String title = "";
+        String author = "";
+        List<String> tags = new ArrayList<>();
+        int version = 1;
+        String updated = "";
+        List<FileBlob> blobs = new ArrayList<>();
+        Set<String> newPaths = new HashSet<>();
+        List<String> managedOldPaths = new ArrayList<>();
+        JsonObject indexEntry = new JsonObject();
+
+        String itemKey() {
+            return kind.name() + "|" + id;
+        }
+    }
+
+    static Prepared prepare(ContentItem.Kind kind, LibraryEntry entry, Meta meta, byte[] previewPng) throws IOException {
+        if (kind == null || entry == null) throw new IOException("No item selected.");
+        if (entry.kind != kind) throw new IOException("Item type mismatch.");
+        if (entry.localPath == null || !Files.exists(entry.localPath)) throw new IOException("Local file not found.");
+        if (meta == null) meta = new Meta();
+
+        String title = cleanLine(meta.title, 80);
+        if (title.isEmpty()) title = cleanLine(entry.displayTitle(), 80);
+        if (title.isEmpty()) throw new IOException("Title is required.");
+        String description = cleanLine(meta.description == null ? "" : meta.description, 500);
+        String author = cleanLine(meta.author == null ? "" : meta.author, 60);
+        if (author.isEmpty()) author = "Community";
+        List<String> tags = cleanTags(meta.tags);
+        if (meta.version < 1 || meta.version > 9999) throw new IOException("Version must be between 1 and 9999.");
+        validatePreview(previewPng);
+
+        Prepared p = new Prepared();
+        p.kind = kind;
+        p.title = title;
+        p.author = author;
+        p.tags = tags;
+        p.version = meta.version;
+        p.updated = LocalDate.now().toString();
+
+        ContentItem item = entry.item;
+        p.update = item != null;
+        p.existingId = item != null ? item.id : null;
+
+        switch (kind) {
+            case MAP:
+                prepareMap(p, entry, item, description, previewPng);
+                break;
+            case CIRCUIT:
+                prepareCircuit(p, entry, item, description, previewPng);
+                break;
+            default:
+                preparePack(p, entry, item, description, previewPng);
+        }
+        return p;
+    }
+
+    private static void prepareMap(Prepared p, LibraryEntry entry, ContentItem item,
+                                   String description, byte[] previewPng) throws IOException {
+        Path file = entry.localPath;
+        long size = Files.size(file);
+        if (size <= 0) throw new IOException("Map file is empty.");
+        if (size > MAX_SINGLE_FILE) throw new IOException("Map file is too large (max 48 MB).");
+        byte[] bytes = Files.readAllBytes(file);
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
+        JsonObject stats = parseMapStats(text);
+        String localName = file.getFileName().toString();
+        if (!localName.toLowerCase(Locale.ROOT).endsWith(".logicmap")) throw new IOException("Map file must have .logicmap extension.");
+        checkSafeFileName(stemOf(localName), "Map name");
+
+        String repoFileRaw;
+        String stem;
+        String fileName;
+        String id;
+        String name;
+        if (p.update) {
+            String oldRaw = rawFromIndexPath(item.file);
+            requireRepoPath(oldRaw, "maps/", ".logicmap");
+            repoFileRaw = oldRaw;
+            fileName = baseName(oldRaw);
+            stem = stemOf(fileName);
+            id = item.id == null || item.id.isEmpty() ? stem : item.id;
+            name = item.name == null || item.name.isEmpty() ? stem : item.name;
+        } else {
+            fileName = localName;
+            stem = stemOf(fileName);
+            id = stem;
+            name = stem;
+            repoFileRaw = "maps/" + fileName;
+        }
+        p.id = id;
+        p.name = name;
+
+        String fileField = "maps/" + pyQuote(fileName);
+        String metaRaw = "maps/" + stem + ".meta.json";
+        String previewRaw = "previews/maps/" + stem + ".png";
+        String previewField = "previews/maps/" + pyQuote(stem + ".png");
+
+        p.blobs.add(new FileBlob(repoFileRaw, bytes));
+        p.blobs.add(new FileBlob(metaRaw, metaJson(p.title, name, description, p.author, p.tags, p.version, p.updated)));
+        p.blobs.add(new FileBlob(previewRaw, previewPng));
+        for (FileBlob fb : p.blobs) p.newPaths.add(fb.path);
+
+        if (p.update) {
+            String oldStem = stemOf(baseName(rawFromIndexPath(item.file)));
+            p.managedOldPaths.add(rawFromIndexPath(item.file));
+            p.managedOldPaths.add("maps/" + oldStem + ".meta.json");
+            if (item.preview != null && !item.preview.isEmpty()) p.managedOldPaths.add(rawFromIndexPath(item.preview));
+            else p.managedOldPaths.add("previews/maps/" + oldStem + ".png");
+        }
+
+        JsonObject entryJ = new JsonObject();
+        entryJ.addProperty("id", id);
+        entryJ.addProperty("name", name);
+        entryJ.addProperty("title", p.title);
+        entryJ.addProperty("description", description);
+        entryJ.addProperty("author", p.author);
+        entryJ.add("tags", strArray(p.tags));
+        entryJ.addProperty("file", fileField);
+        entryJ.addProperty("size", size);
+        entryJ.addProperty("sha256", sha256(bytes));
+        entryJ.addProperty("version", p.version);
+        entryJ.addProperty("updated", p.updated);
+        entryJ.addProperty("preview", previewField);
+        entryJ.add("stats", stats);
+        p.indexEntry = entryJ;
+    }
+
+    private static void prepareCircuit(Prepared p, LibraryEntry entry, ContentItem item,
+                                       String description, byte[] previewPng) throws IOException {
+        Path file = entry.localPath;
+        long size = Files.size(file);
+        if (size <= 0) throw new IOException("Circuit file is empty.");
+        if (size > MAX_SINGLE_FILE) throw new IOException("Circuit file is too large.");
+        byte[] bytes = Files.readAllBytes(file);
+        JsonObject d;
+        try {
+            JsonElement el = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8));
+            if (el == null || !el.isJsonObject()) throw new IOException("not an object");
+            d = el.getAsJsonObject();
+        } catch (Exception ex) {
+            throw new IOException("Circuit file is not valid JSON.");
+        }
+        String name = optString(d, "name").trim();
+        if (name.isEmpty()) throw new IOException("Circuit has an empty name.");
+        JsonArray blocks = d.has("blocks") && d.get("blocks").isJsonArray() ? d.getAsJsonArray("blocks") : null;
+        if (blocks == null || blocks.size() == 0) throw new IOException("Circuit has no blocks.");
+        int width = optIntStrict(d, "width");
+        int height = optIntStrict(d, "height");
+        if (width <= 0 || height <= 0) throw new IOException("Circuit has invalid width/height.");
+        for (JsonElement row : blocks) {
+            if (row == null || !row.isJsonArray() || row.getAsJsonArray().size() != width) {
+                throw new IOException("Circuit block row has wrong width.");
+            }
+        }
+        JsonArray ports = d.has("ports") && d.get("ports").isJsonArray() ? d.getAsJsonArray("ports") : new JsonArray();
+        int inputs = 0, outputs = 0;
+        for (JsonElement pe : ports) {
+            if (pe != null && pe.isJsonObject() && "IN".equals(optString(pe.getAsJsonObject(), "kind"))) inputs++;
+            if (pe != null && pe.isJsonObject() && "OUT".equals(optString(pe.getAsJsonObject(), "kind"))) outputs++;
+        }
+        int layers = 1;
+        if (d.has("extraLayers") && d.get("extraLayers").isJsonArray()) layers = 1 + d.getAsJsonArray("extraLayers").size();
+        String label = optString(d, "label").trim();
+        String descFromJson = optString(d, "description").trim();
+        String finalDescription = description.isEmpty() ? cleanLine(descFromJson, 500) : description;
+
+        String localName = file.getFileName().toString();
+        String expectedFile = sanitizeFilename(name) + ".logiccircuit";
+        if (!localName.equals(expectedFile)) {
+            throw new IOException("Circuit file must be named \"" + expectedFile + "\" (circuit name is \"" + name + "\").");
+        }
+        checkSafeFileName(stemOf(localName), "Circuit name");
+
+        String cid = optString(d, "id").trim();
+        String stem = stemOf(localName);
+        String id;
+        if (p.update) {
+            String oldRaw = rawFromIndexPath(item.file);
+            requireRepoPath(oldRaw, "circuits/", ".logiccircuit");
+            if (!item.id.isEmpty() && !cid.isEmpty() && !item.id.equals(cid)) {
+                throw new IOException("Circuit id \"" + cid + "\" does not match the catalog item \"" + item.id + "\".");
+            }
+            id = item.id.isEmpty() ? (cid.isEmpty() ? stem : cid) : item.id;
+        } else {
+            id = cid.isEmpty() ? stem : cid;
+        }
+        if (id.length() > 80 || id.indexOf('/') >= 0 || id.indexOf('\\') >= 0) throw new IOException("Circuit id is invalid.");
+        p.id = id;
+        p.name = name;
+
+        String repoFileRaw = "circuits/" + localName;
+        String metaRaw = "circuits/" + stem + ".meta.json";
+        String previewRaw = "previews/circuits/" + stem + ".png";
+        String previewField = "previews/circuits/" + pyQuote(stem + ".png");
+        String fileField = "circuits/" + pyQuote(localName);
+
+        p.blobs.add(new FileBlob(repoFileRaw, bytes));
+        p.blobs.add(new FileBlob(metaRaw, metaJson(p.title, name, finalDescription, p.author, p.tags, p.version, p.updated)));
+        p.blobs.add(new FileBlob(previewRaw, previewPng));
+        for (FileBlob fb : p.blobs) p.newPaths.add(fb.path);
+
+        if (p.update) {
+            String oldRaw = rawFromIndexPath(item.file);
+            String oldStem = stemOf(baseName(oldRaw));
+            p.managedOldPaths.add(oldRaw);
+            p.managedOldPaths.add("circuits/" + oldStem + ".meta.json");
+            if (item.preview != null && !item.preview.isEmpty()) p.managedOldPaths.add(rawFromIndexPath(item.preview));
+            else p.managedOldPaths.add("previews/circuits/" + oldStem + ".png");
+        }
+
+        JsonObject stats = new JsonObject();
+        stats.addProperty("width", width);
+        stats.addProperty("height", height);
+        stats.addProperty("layers", layers);
+        stats.addProperty("ports", ports.size());
+        stats.addProperty("inputs", inputs);
+        stats.addProperty("outputs", outputs);
+        stats.addProperty("label", label);
+
+        JsonObject entryJ = new JsonObject();
+        entryJ.addProperty("id", id);
+        entryJ.addProperty("name", name);
+        entryJ.addProperty("title", p.title);
+        entryJ.addProperty("description", finalDescription);
+        entryJ.addProperty("author", p.author);
+        entryJ.add("tags", strArray(p.tags));
+        entryJ.addProperty("file", fileField);
+        entryJ.addProperty("size", size);
+        entryJ.addProperty("sha256", sha256(bytes));
+        entryJ.addProperty("version", p.version);
+        entryJ.addProperty("updated", p.updated);
+        entryJ.addProperty("preview", previewField);
+        entryJ.add("stats", stats);
+        p.indexEntry = entryJ;
+    }
+
+    private static void preparePack(Prepared p, LibraryEntry entry, ContentItem item,
+                                    String description, byte[] previewPng) throws IOException {
+        Path dir = entry.localPath;
+        if (!Files.isDirectory(dir)) throw new IOException("Texture pack folder not found.");
+        String localDirName = dir.getFileName().toString();
+        String repoDirRaw;
+        String dirName;
+        String id;
+        String name;
+        String oldDirRaw = null;
+        if (p.update) {
+            oldDirRaw = rawFromIndexPath(item.dir);
+            requireRepoPath(oldDirRaw, "texturepacks/", null);
+            repoDirRaw = oldDirRaw;
+            dirName = baseName(oldDirRaw);
+            id = item.id == null || item.id.isEmpty() ? dirName : item.id;
+            name = item.name == null || item.name.isEmpty() ? dirName : item.name;
+        } else {
+            checkSafeFileName(localDirName, "Texture pack name");
+            dirName = localDirName;
+            repoDirRaw = "texturepacks/" + dirName;
+            id = dirName;
+            name = dirName;
+        }
+        p.id = id;
+        p.name = name;
+
+        Path colorsPath = dir.resolve("colors.json");
+        if (!Files.isRegularFile(colorsPath)) throw new IOException("colors.json is required.");
+        JsonObject colors;
+        try {
+            JsonElement el = JsonParser.parseString(Files.readString(colorsPath, StandardCharsets.UTF_8));
+            if (el == null || !el.isJsonObject()) throw new IOException("not an object");
+            colors = el.getAsJsonObject();
+        } catch (IOException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IOException("colors.json is invalid JSON.");
+        }
+        for (String key : REQUIRED_COLORS) {
+            String val = colors.has(key) && colors.get(key).isJsonPrimitive() ? optString(colors, key) : null;
+            if (val == null || !HEX.matcher(val).matches()) {
+                throw new IOException("colors.json: color '" + key + "' must be #RRGGBB.");
+            }
+        }
+        for (String s : REQUIRED_SPRITES) {
+            Path sp = dir.resolve(s + ".png");
+            if (!Files.isRegularFile(sp) || Files.size(sp) == 0) throw new IOException("Texture pack is missing sprite " + s + ".png.");
+        }
+
+        List<FileBlob> packFiles = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(dir)) {
+            List<Path> all = new ArrayList<>();
+            walk.forEach(all::add);
+            for (Path f : all) {
+                if (f.equals(dir)) continue;
+                if (Files.isSymbolicLink(f)) throw new IOException("Texture pack must not contain symbolic links.");
+                if (!Files.isRegularFile(f)) continue;
+                String rel = dir.relativize(f).toString().replace('\\', '/');
+                if (isHiddenOrTemp(rel)) continue;
+                boolean allowed = rel.equals("colors.json")
+                        || (rel.toLowerCase(Locale.ROOT).endsWith(".png") && isSafeRelPath(rel));
+                if (!allowed) throw new IOException("Texture pack contains unsupported file: " + rel);
+                long sz = Files.size(f);
+                if (sz > MAX_SINGLE_FILE) throw new IOException("File is too large: " + rel);
+                packFiles.add(new FileBlob(rel, Files.readAllBytes(f)));
+                if (packFiles.size() > MAX_PACK_FILES) throw new IOException("Texture pack has too many files (max " + MAX_PACK_FILES + ").");
+            }
+        }
+        packFiles.sort(Comparator.comparing(b -> b.path));
+
+        long total = 0;
+        StringBuilder digestSrc = new StringBuilder();
+        JsonArray filesArr = new JsonArray();
+        List<FileBlob> blobs = new ArrayList<>();
+        for (FileBlob fb : packFiles) {
+            total += fb.data.length;
+            if (total > MAX_PACK_TOTAL) throw new IOException("Texture pack is too large (max 32 MB).");
+            String fsha = sha256(fb.data);
+            digestSrc.append(fb.path).append(':').append(fsha).append('\n');
+            JsonObject fo = new JsonObject();
+            fo.addProperty("path", fb.path);
+            fo.addProperty("size", fb.data.length);
+            fo.addProperty("sha256", fsha);
+            filesArr.add(fo);
+            blobs.add(new FileBlob(repoDirRaw + "/" + fb.path, fb.data));
+        }
+        String packSha = sha256(digestSrc.toString().getBytes(StandardCharsets.UTF_8));
+
+        String colorsAuthor = optString(colors, "author").trim();
+        String author = cleanLine(p.author, 60);
+        // Если автор не задан явно (или остался значением по умолчанию), берём автора из colors.json.
+        if ((author.isEmpty() || author.equals("Community")) && !colorsAuthor.isEmpty() && !"Unknown".equals(colorsAuthor)) {
+            author = cleanLine(colorsAuthor, 60);
+        }
+        if (author.isEmpty() || "Unknown".equals(author)) author = "Community";
+        p.author = author;
+
+        String metaRaw = "texturepacks/" + dirName + ".meta.json";
+        String previewRaw = "previews/texturepacks/" + dirName + ".png";
+        String previewField = "previews/texturepacks/" + pyQuote(dirName + ".png");
+        String dirField = "texturepacks/" + pyQuote(dirName);
+
+        p.blobs.addAll(blobs);
+        p.blobs.add(new FileBlob(metaRaw, metaJson(p.title, name, description, p.author, p.tags, p.version, p.updated)));
+        p.blobs.add(new FileBlob(previewRaw, previewPng));
+        for (FileBlob fb : p.blobs) p.newPaths.add(fb.path);
+
+        if (p.update) {
+            String oldStore = oldDirRaw;
+            p.managedOldPaths.add(oldStore);
+            p.managedOldPaths.add("texturepacks/" + baseName(oldStore) + ".meta.json");
+            if (item.preview != null && !item.preview.isEmpty()) p.managedOldPaths.add(rawFromIndexPath(item.preview));
+            else p.managedOldPaths.add("previews/texturepacks/" + baseName(oldStore) + ".png");
+            // файлы внутри старой папки, которых нет в новой версии, будут удалены в mergeIndex/publish по префиксу
+        }
+
+        JsonObject colorsOut = new JsonObject();
+        for (String k : REQUIRED_COLORS) colorsOut.addProperty(k, optString(colors, k));
+        JsonArray spritesOut = new JsonArray();
+        for (String s : REQUIRED_SPRITES) spritesOut.add(s);
+
+        JsonObject entryJ = new JsonObject();
+        entryJ.addProperty("id", id);
+        entryJ.addProperty("name", name);
+        entryJ.addProperty("title", p.title);
+        entryJ.addProperty("description", description);
+        entryJ.addProperty("author", p.author);
+        entryJ.add("tags", strArray(p.tags));
+        entryJ.addProperty("dir", dirField);
+        entryJ.addProperty("size", total);
+        entryJ.addProperty("sha256", packSha);
+        entryJ.addProperty("version", p.version);
+        entryJ.addProperty("updated", p.updated);
+        entryJ.addProperty("preview", previewField);
+        entryJ.add("colors", colorsOut);
+        entryJ.add("sprites", spritesOut);
+        entryJ.add("files", filesArr);
+        p.indexEntry = entryJ;
+    }
+
+    // ============================================================
+    // index.json: слияние и сортировка (как в tools/build_index.py)
+    // ============================================================
+
+    private static String mergeIndex(String indexText, Prepared p, Map<String, String> existingTree) throws IOException {
+        JsonObject rootObj;
+        try {
+            JsonElement el = JsonParser.parseString(indexText);
+            if (el == null || !el.isJsonObject()) throw new IOException("bad index");
+            rootObj = el.getAsJsonObject();
+        } catch (IOException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IOException("Catalog index.json is invalid.");
+        }
+        if (optInt(rootObj, "schema", 0) != 1) throw new IOException("Unsupported catalog schema.");
+        String key = p.kind == ContentItem.Kind.MAP ? "maps"
+                : p.kind == ContentItem.Kind.CIRCUIT ? "circuits" : "texturepacks";
+        JsonArray arr = rootObj.has(key) && rootObj.get(key).isJsonArray() ? rootObj.getAsJsonArray(key) : new JsonArray();
+        List<JsonObject> list = new ArrayList<>();
+        for (JsonElement el : arr) if (el != null && el.isJsonObject()) list.add(el.getAsJsonObject());
+
+        if (p.update) {
+            int found = -1;
+            for (int i = 0; i < list.size(); i++) {
+                if (p.existingId != null && p.existingId.equals(optString(list.get(i), "id"))) {
+                    found = i;
+                    break;
+                }
+            }
+            if (found < 0) {
+                throw new IOException("Catalog item \"" + p.existingId + "\" no longer exists in the repository. Refresh the library and try again.");
+            }
+            JsonObject prev = list.get(found);
+            // для обновления текстика удаляем все старые файлы папки, которых нет в новой версии
+            if (p.kind == ContentItem.Kind.TEXTUREPACK) {
+                String oldDir = "texturepacks/" + baseName(rawFromIndexPath(optString(prev, "dir"))) + "/";
+                for (String path : existingTree.keySet()) {
+                    if (path.startsWith(oldDir)) p.managedOldPaths.add(path);
+                }
+            }
+            list.set(found, p.indexEntry);
+        } else {
+            for (JsonObject o : list) {
+                if (p.id.equals(optString(o, "id"))) {
+                    throw new IOException("An item with id \"" + p.id + "\" already exists in the catalog. Publish it as an update or rename it.");
+                }
+            }
+            for (String path : p.newPaths) {
+                if (!isMetaOrPreview(path) && existingTree.containsKey(path)) {
+                    throw new IOException("Repository already contains file " + path + ". Rename the item or publish as an update.");
+                }
+            }
+            list.add(p.indexEntry);
+        }
+
+        final String sortField = p.kind == ContentItem.Kind.TEXTUREPACK ? "dir" : "file";
+        list.sort(Comparator
+                .comparing((JsonObject o) -> sortKey(o, sortField))
+                .thenComparing(o -> optString(o, "name").toLowerCase(Locale.ROOT))
+                .thenComparing(o -> optString(o, "id")));
+        JsonArray sorted = new JsonArray();
+        for (JsonObject o : list) sorted.add(o);
+        rootObj.add(key, sorted);
+        if (!rootObj.has("schema")) rootObj.addProperty("schema", 1);
+        return GSON.toJson(rootObj) + "\n";
+    }
+
+    private static String sortKey(JsonObject o, String field) {
+        String raw = optString(o, field);
+        try {
+            return baseName(rawFromIndexPath(raw)).toLowerCase(Locale.ROOT);
+        } catch (Exception ex) {
+            return optString(o, "name").toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private static boolean isMetaOrPreview(String path) {
+        return path.startsWith("previews/") || path.endsWith(".meta.json");
+    }
+
+    private static String decodeBlobText(JsonObject blob) throws IOException {
+        String content = optString(blob, "content");
+        String enc = optString(blob, "encoding");
+        try {
+            byte[] bytes;
+            if ("base64".equals(enc)) {
+                content = content.replaceAll("\\s+", "");
+                bytes = Base64.getDecoder().decode(content);
+            } else {
+                bytes = content.getBytes(StandardCharsets.UTF_8);
+            }
+            return new String(bytes, StandardCharsets.UTF_8);
+        } catch (Exception ex) {
+            throw new IOException("Could not decode index.json from repository.");
+        }
+    }
+
+    // ============================================================
+    // Метаданные и валидация
+    // ============================================================
+
+    private static byte[] metaJson(String title, String name, String description, String author,
+                                   List<String> tags, int version, String updated) {
+        JsonObject m = new JsonObject();
+        if (title != null && !title.equals(name)) m.addProperty("title", title);
+        m.addProperty("description", description == null ? "" : description);
+        m.addProperty("author", author == null || author.isEmpty() ? "Community" : author);
+        m.add("tags", strArray(tags));
+        m.addProperty("version", version);
+        m.addProperty("updated", updated);
+        return (GSON.toJson(m) + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static JsonArray strArray(List<String> list) {
+        JsonArray a = new JsonArray();
+        if (list != null) for (String s : list) a.add(s);
+        return a;
+    }
+
+    public static String cleanLine(String s, int max) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        boolean lastSpace = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+                else continue;
+            }
+            if (c == ' ') {
+                if (lastSpace) continue;
+                lastSpace = true;
+            } else {
+                lastSpace = false;
+            }
+            sb.append(c);
+        }
+        String out = sb.toString().trim();
+        if (out.length() > max) out = out.substring(0, max).trim();
+        return out;
+    }
+
+    public static List<String> cleanTags(List<String> raw) throws IOException {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        Set<String> seen = new HashSet<>();
+        for (String t : raw) {
+            String c = cleanLine(t, 100);
+            if (c.isEmpty()) continue;
+            if (c.length() > 24) throw new IOException("Tag is too long (max 24 characters): " + c);
+            String k = c.toLowerCase(Locale.ROOT);
+            if (seen.add(k)) out.add(c);
+        }
+        if (out.size() > 8) throw new IOException("Too many tags (max 8).");
+        return out;
+    }
+
+    public static List<String> splitTags(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String part : raw.split(",")) {
+            String c = cleanLine(part, 100);
+            if (!c.isEmpty()) out.add(c);
+        }
+        return out;
+    }
+
+    private static void validatePreview(byte[] png) throws IOException {
+        if (png == null || png.length < 100) throw new IOException("Preview image is missing.");
+        if (png.length > MAX_PREVIEW_BYTES) throw new IOException("Preview image is too large.");
+        if ((png[0] & 0xFF) != 0x89 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G'
+                || (png[4] & 0xFF) != 0x0D || (png[5] & 0xFF) != 0x0A || (png[6] & 0xFF) != 0x1A || (png[7] & 0xFF) != 0x0A) {
+            throw new IOException("Preview is not a PNG image.");
+        }
+    }
+
+    private static JsonObject parseMapStats(String text) throws IOException {
+        String[] lines = text.split("\\r?\\n", -1);
+        if (lines.length == 0 || !lines[0].trim().startsWith("#LOGICMAP")) {
+            throw new IOException("Map must start with #LOGICMAP.");
+        }
+        int size = -1, layers = -1;
+        for (int i = 0; i < Math.min(10, lines.length); i++) {
+            String s = lines[i].trim();
+            if (s.startsWith("size=")) {
+                try {
+                    size = Integer.parseInt(s.substring(5).trim());
+                } catch (NumberFormatException ex) {
+                    throw new IOException("Map has invalid size= header.");
+                }
+            } else if (s.startsWith("layers=")) {
+                try {
+                    layers = Integer.parseInt(s.substring(7).trim());
+                } catch (NumberFormatException ex) {
+                    throw new IOException("Map has invalid layers= header.");
+                }
+            }
+        }
+        if (size <= 0 || layers <= 0) throw new IOException("Map size/layers missing or invalid.");
+        int notC = 0, andC = 0, orC = 0, xorC = 0, arrows = 0, pegs = 0, powers = 0, texts = 0, total = 0;
+        boolean reading = false;
+        int rows = 0;
+        for (int i = 1; i < lines.length; i++) {
+            String s = lines[i].trim();
+            if (s.isEmpty()) continue;
+            if (s.startsWith("#layer")) {
+                reading = true;
+                continue;
+            }
+            if (s.equals("---")) {
+                reading = !reading;
+                continue;
+            }
+            if (!reading) continue;
+            rows++;
+            for (String block : s.split(" ")) {
+                if (block.isEmpty() || block.equals("0")) continue;
+                total++;
+                if (block.startsWith("text_")) {
+                    texts++;
+                    continue;
+                }
+                if (block.equals("power")) {
+                    powers++;
+                    continue;
+                }
+                int us = block.indexOf('_');
+                if (us <= 0) continue;
+                String name = block.substring(0, us);
+                switch (name) {
+                    case "not": notC++; break;
+                    case "and": andC++; break;
+                    case "or": orC++; break;
+                    case "xor": xorC++; break;
+                    case "arrow": case "bridge": case "getter": arrows++; break;
+                    case "peg": pegs++; break;
+                    default: break;
+                }
+            }
+        }
+        if (rows == 0) throw new IOException("Map has no data rows.");
+        int logic = notC + andC + orC + xorC;
+        int tr = notC * 2 + andC * 6 + orC * 6 + xorC * 12;
+        JsonObject st = new JsonObject();
+        st.addProperty("width", size);
+        st.addProperty("height", size);
+        st.addProperty("layers", layers);
+        st.addProperty("logicGates", logic);
+        st.addProperty("approxTransistors", tr);
+        st.addProperty("arrows", arrows);
+        st.addProperty("pegs", pegs);
+        st.addProperty("powers", powers);
+        st.addProperty("texts", texts);
+        st.addProperty("totalBlocks", total);
+        return st;
+    }
+
+    // ============================================================
+    // Пути, имена, хеши
+    // ============================================================
+
+    /** Кодирование компонента пути как Python urllib.parse.quote (unreserved: A-Z a-z 0-9 - _ . ~). */
+    static String pyQuote(String s) {
+        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) {
+            int c = b & 0xFF;
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                    || c == '-' || c == '_' || c == '.' || c == '~') {
+                sb.append((char) c);
+            } else {
+                sb.append('%').append(String.format("%02X", c));
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Обратное преобразование относительного пути из index.json (file/dir/preview) в сырой путь. */
+    static String rawFromIndexPath(String encoded) throws IOException {
+        if (encoded == null || encoded.isEmpty()) throw new IOException("Catalog item has no file path.");
+        try {
+            String raw = URLDecoder.decode(encoded.replace("+", "%2B"), StandardCharsets.UTF_8);
+            if (raw.startsWith("/") || raw.endsWith("/") || raw.contains("\\") || raw.contains("..") || raw.toLowerCase(Locale.ROOT).contains("%2e")) {
+                throw new IOException("Unsafe path in catalog item.");
+            }
+            for (String seg : raw.split("/")) {
+                if (seg.isEmpty() || seg.equals(".") || seg.equals("..") || seg.startsWith(".")) {
+                    throw new IOException("Unsafe path in catalog item.");
+                }
+            }
+            return raw;
+        } catch (IOException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IOException("Invalid path in catalog item.");
+        }
+    }
+
+    private static void requireRepoPath(String raw, String prefix, String suffix) throws IOException {
+        if (!raw.startsWith(prefix)) throw new IOException("Unexpected catalog path: " + raw);
+        String rest = raw.substring(prefix.length());
+        if (rest.isEmpty() || rest.contains("/")) throw new IOException("Unexpected catalog path: " + raw);
+        if (suffix != null && !rest.toLowerCase(Locale.ROOT).endsWith(suffix)) throw new IOException("Unexpected catalog file type: " + raw);
+    }
+
+    static String sanitizeFilename(String name) {
+        String s = name == null ? "" : name.trim();
+        s = s.replaceAll("[<>:\"/\\\\|?*]", "_");
+        s = s.replaceAll("[. ]+$", "");
+        if (s.isEmpty()) s = "item";
+        return s;
+    }
+
+    private static void checkSafeFileName(String name, String what) throws IOException {
+        if (name == null || name.isEmpty() || name.length() > 100) throw new IOException(what + " has invalid length.");
+        if (name.startsWith(".") || name.endsWith(".") || name.endsWith(" ")) throw new IOException(what + " is not allowed.");
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == 0x7F || "<>:\"/\\|?*".indexOf(c) >= 0) throw new IOException(what + " contains invalid characters.");
+        }
+    }
+
+    private static boolean isSafeRelPath(String rel) {
+        if (rel == null || rel.isEmpty() || rel.startsWith("/") || rel.contains("\\")) return false;
+        for (String seg : rel.split("/")) {
+            if (seg.isEmpty() || seg.equals(".") || seg.equals("..") || seg.startsWith(".")) return false;
+        }
+        return true;
+    }
+
+    private static boolean isHiddenOrTemp(String rel) {
+        for (String seg : rel.split("/")) {
+            if (seg.startsWith(".") || seg.endsWith(".tmp")) return true;
+        }
+        return false;
+    }
+
+    private static String baseName(String path) {
+        int i = path.lastIndexOf('/');
+        return i >= 0 ? path.substring(i + 1) : path;
+    }
+
+    static String stemOf(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        return dot > 0 ? fileName.substring(0, dot) : fileName;
+    }
+
+    static String sha256(byte[] data) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(data);
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String commitMessage(Prepared p) {
+        String kind = p.kind == ContentItem.Kind.MAP ? "map" : p.kind == ContentItem.Kind.CIRCUIT ? "circuit" : "texture pack";
+        return (p.update ? "Update " : "Add ") + kind + " \"" + p.title + "\" (v" + p.version + ")";
+    }
+
+    private static void progress(ProgressListener l, double f, String msg) {
+        if (l == null) return;
+        try {
+            l.onProgress(Math.max(0.0, Math.min(1.0, f)), msg == null ? "" : msg);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String optString(JsonObject o, String key) {
+        if (o == null || !o.has(key)) return "";
+        try {
+            JsonElement e = o.get(key);
+            if (e == null || e.isJsonNull() || !e.isJsonPrimitive()) return "";
+            return e.getAsString();
+        } catch (Exception ex) {
+            return "";
+        }
+    }
+
+    private static int optInt(JsonObject o, String key, int def) {
+        if (o == null || !o.has(key)) return def;
+        try {
+            return o.get(key).getAsInt();
+        } catch (Exception ex) {
+            return def;
+        }
+    }
+
+    private static int optIntStrict(JsonObject o, String key) {
+        if (o == null || !o.has(key)) return Integer.MIN_VALUE;
+        try {
+            JsonElement e = o.get(key);
+            if (e == null || !e.isJsonPrimitive() || !e.getAsJsonPrimitive().isNumber()) return Integer.MIN_VALUE;
+            return e.getAsInt();
+        } catch (Exception ex) {
+            return Integer.MIN_VALUE;
+        }
+    }
+}

@@ -30,6 +30,7 @@
 - **Обновления** — тихая проверка новых релизов на GitHub и установка по кнопке с сохранением карт и схем
 - **Единое главное окно** — библиотека, настройки и встроенный редактор схем в одном окне
 - **Content Library** — каталог карт, схем и текстурпаков из отдельного репозитория в общей ленте с локальными файлами: просмотр, скачивание, обновление и сброс
+- **Публикация контента** — админ-код (fine-grained GitHub token) открывает отправку своих карт, схем и текстурпаков в каталог прямо из хаба
 
 ---
 
@@ -38,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.3.0.zip`.
+2. Распакуй `Logica-Sandbox-2.4.0.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -58,7 +59,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.3.0.jar
+# → target/Logica-Sandbox-2.4.0.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -309,7 +310,7 @@ Logica-Sandbox/
 │  │                    CircuitFactory, CircuitLibrary, CircuitRenderer, Port, Side
 │  ├─ content/          ContentCatalog, ContentItem, ContentService, ContentInstaller,
 │  │                    ContentState, ContentPreviewLoader, LibraryIndex, LibraryEntry,
-│  │                    LibraryPreviewRenderer
+│  │                    LibraryPreviewRenderer, AdminSession, ContentPublisher, GitHubApi
 │  ├─ core/             SimulationEngine, NativeCore, World, MapManager,
 │  │                    ScriptInterpreter, ScriptManager, UndoManager, Selection
 │  ├─ graphics/         GridRenderer, Camera, SpriteManager, SpriteCache,
@@ -344,7 +345,7 @@ Logica-Sandbox/
 - **Быстрые фильтры.** Чипы типов в шапке (`ALL`, `MAPS`, `CIRCUITS`, `TEXTURE PACKS`) и поиск
   работают вместе с разделами сайдбара `All items`, `My library`, `Updates`.
 - **Действия по месту.** Карты: `PLAY MAP`, `RENAME`, `DELETE`, `RESET TO REPOSITORY`,
-  `REPLACE WITH REPOSITORY`. Схемы: `OPEN IN EDITOR`, `DUPLICATE`, `DELETE`, сброс. Текстурпаки:
+  `REPLACE WITH REPOSITORY`. Схемы: `OPEN IN EDITOR`, `RENAME`, `DUPLICATE`, `DELETE`, сброс. Текстурпаки:
   `APPLY TEXTURE PACK` / `ACTIVE TEXTURE PACK`, сброс. Доступное онлайн — `DOWNLOAD · размер`,
   установленное с новой версией в каталоге — `UPDATE TO vN`. Создание новой карты — `+ NEW MAP`
   в сайдбаре (форма открывается справа, без отдельного окна).
@@ -360,6 +361,44 @@ Logica-Sandbox/
   и сохраняет выбор, поиск и прокрутку.
 - **Обновления и справка.** Если есть новый релиз, в сайдбаре появляется кнопка `UPDATE x.y.z`;
   `HELP` и `H` открывают справку, `F5` обновляет каталог, `Ctrl+F` — поиск.
+- **Админ-режим и публикация.** Раздел `PUBLISH` → `ADMIN ACCESS` в сайдбаре открывает ввод кода
+  администратора. После входа у локальных карт, схем и текстурпаков появляется действие
+  `PUBLISH TO REPOSITORY` (для связанных с каталогом — `PUBLISH UPDATE`): форма с названием,
+  автором, тегами, описанием и версией отправляет файлы, превью, `.meta.json` и `index.json`
+  в `DaHataaa/Logica-Sandbox-Content` одним коммитом.
+
+---
+
+## Публикация в каталог (админ-режим)
+
+**Код администратора** — это fine-grained GitHub token, выпущенный только для репозитория
+`DaHataaa/Logica-Sandbox-Content` с правом `Contents: Read and write` (и коротким сроком действия).
+Кнопка `CREATE GITHUB TOKEN` открывает страницу создания токена на GitHub.
+
+- **Проверка на стороне GitHub.** Клиент лишь проверяет, что токен действителен и у него есть
+  право записи в репозиторий каталога (`permissions.push`). Реальная граница безопасности —
+  GitHub: без действующего токена с правом записи опубликовать что-либо невозможно, даже если
+  модифицировать клиент. Токен не даёт доступа к репозиторию приложения, релизам или другим репозиториям.
+- **Токен не сохраняется.** Он хранится только в оперативной памяти до закрытия приложения,
+  не пишется в `data/`, `config.json`, `content-state.json` и логи, вырезается из текстов ошибок;
+  поле ввода — маскированное и очищается сразу после отправки.
+- **Сеть.** В обычном режиме запросы идут только на `https://api.github.com` (жёстко зашитый хост),
+  редиректы не выполняются, чтобы токен не мог уйти на другой хост. Подменить адрес API можно
+  только в тестовом режиме (локальный `index.json`) и только на loopback-адрес.
+- **Что публикуется.** Для новой карты/схемы/пака добавляются файл(ы), sidecar `<Имя>.meta.json`,
+  превью 640×260 PNG (`previews/<kind>/<Имя>.png`) и обновлённый `index.json` — в том же формате,
+  что собирает `tools/build_index.py`. Для элемента, связанного с каталогом, запись обновляется
+  на месте (версия увеличивается), а старые файлы переименованной схемы или удалённые файлы пака
+  удаляются из репозитория.
+- **Атомарность и гонки.** Все файлы уходят одним коммитом через Git Data API; если ветка `main`
+  успела измениться, публикация повторяется с перечитыванием `index.json` (до 3 попыток).
+- **Проверки перед отправкой.** Формат карты (`#LOGICMAP`, `size=`, `layers=`, строки данных),
+  схема (JSON, `blocks`, `width`/`height`, имя файла = названию), текстурпак (`colors.json` с
+  цветами `#RRGGBB`, все 10 обязательных спрайтов, только `.png` и `colors.json`, без ссылок и
+  скрытых файлов), размеры (файл до 48 МБ, пак до 32 МБ, до 200 файлов), безопасные пути и
+  уникальность id/имён. Ошибки показываются в форме, ничего не отправляя.
+- **После публикации.** Каталог применяется сразу (без ожидания кэша `raw.githubusercontent.com`),
+  элемент помечается установленным из каталога, и его можно обновлять дальше.
 
 ---
 
@@ -389,7 +428,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.3.0.jar
+# → target/Logica-Sandbox-2.4.0.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -432,14 +471,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.3.0.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.4.0.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.3.0 `
+  --app-version 2.4.0 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.3.0.jar `
+  --main-jar Logica-Sandbox-2.4.0.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

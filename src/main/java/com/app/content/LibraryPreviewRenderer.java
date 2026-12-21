@@ -15,6 +15,7 @@ import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.TextAlignment;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -70,6 +71,28 @@ public final class LibraryPreviewRenderer {
         Image img = render(e);
         if (img != null) CACHE.put(key, new Cached(stamp, img));
         return img;
+    }
+
+    /**
+     * Превью локального элемента в виде PNG (640x260) для публикации в каталог.
+     * Должно вызываться на FX-потоке. Возвращает null, если превью недоступно.
+     */
+    public static byte[] renderPng(LibraryEntry e) {
+        Image img = get(e);
+        if (img == null) return null;
+        try {
+            int w = (int) Math.round(img.getWidth());
+            int h = (int) Math.round(img.getHeight());
+            java.awt.image.BufferedImage bi = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            PixelReader pr = img.getPixelReader();
+            if (pr == null) return null;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) bi.setRGB(x, y, pr.getArgb(x, y));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (!javax.imageio.ImageIO.write(bi, "png", out)) return null;
+            return out.toByteArray();
+        } catch (Exception ex) {
+            return null;
+        }
     }
 
     private static Image render(LibraryEntry e) {

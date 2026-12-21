@@ -6,9 +6,11 @@ import com.app.StyleManager;
 import com.app.audio.AudioManager;
 import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitLibrary;
+import com.app.content.AdminSession;
 import com.app.content.ContentInstaller;
 import com.app.content.ContentItem;
 import com.app.content.ContentPreviewLoader;
+import com.app.content.ContentPublisher;
 import com.app.content.ContentService;
 import com.app.content.ContentState;
 import com.app.content.LibraryEntry;
@@ -39,9 +41,11 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.PasswordField;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Slider;
+import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.control.Tooltip;
@@ -183,10 +187,34 @@ public class HubState implements State {
     private String renameKey = null;
     private double savedScrollV = 0;
 
+    // ===== Админ-режим и публикация в репозиторий =====
+    private boolean adminPanelOpen = false;
+    private boolean adminBusy = false;
+    private String adminError = "";
+    private String publishKey = null;
+    private PublishDraft publishDraft = null;
+    private boolean publishBusy = false;
+    private double publishProgress = 0;
+    private String publishMessage = "";
+    private String publishError = "";
+
+    private static final class PublishDraft {
+        String key;
+        ContentItem.Kind kind;
+        String title = "";
+        String author = "";
+        String tags = "";
+        String description = "";
+        String version = "1";
+    }
+
     // ===== UI библиотеки =====
     private VBox sidebar;
     private Label headerTitle, headerSubtitle, onlineDot, onlineText, syncText, noticeLabel;
-    private Button refreshBtn, updateBtn, newMapNavBtn;
+    private Button refreshBtn, updateBtn, newMapNavBtn, adminNavBtn;
+    private Label adminNavStatus;
+    private ProgressBar publishBar;
+    private Label publishStatus;
     private TextField searchField;
     private final Map<Area, Button> areaButtons = new EnumMap<>(Area.class);
     private final Map<Area, Label> areaCounts = new EnumMap<>(Area.class);
@@ -277,6 +305,17 @@ public class HubState implements State {
         chipButtons.clear();
         headerTitle = headerSubtitle = onlineDot = onlineText = syncText = noticeLabel = null;
         refreshBtn = updateBtn = newMapNavBtn = null;
+        adminNavBtn = null;
+        adminNavStatus = null;
+        publishBar = null;
+        publishStatus = null;
+        if (mode != Mode.LIBRARY) {
+            adminPanelOpen = false;
+            publishKey = null;
+            publishDraft = null;
+            publishError = "";
+            adminError = "";
+        }
         searchField = null;
         cardsPane = null;
         cardsHost = null;
@@ -485,8 +524,26 @@ public class HubState implements State {
         newMapBtn.setOnMouseExited(e -> { if (!newMapForm) applyNavStyle(newMapBtn, false, false); });
         newMapBtn.setOnAction(e -> showNewMapForm());
         VBox create = new VBox(4, newMapBtn);
-        create.setPadding(new Insets(4, 0, 12, 0));
+        create.setPadding(new Insets(4, 0, 10, 0));
         side.getChildren().add(create);
+
+        side.getChildren().add(sectionCaption("PUBLISH"));
+        adminNavStatus = UiKit.label(AdminSession.isSignedIn() ? "ON" : "OFF", Color.web(colors.getGrid(), 0.55), 10.5, true);
+        HBox adminBox = navContent("ADMIN ACCESS", adminNavStatus);
+        adminNavBtn = new Button();
+        adminNavBtn.setGraphic(adminBox);
+        adminNavBtn.setMaxWidth(Double.MAX_VALUE);
+        adminNavBtn.setMinHeight(34);
+        adminNavBtn.setPrefHeight(34);
+        adminNavBtn.setAlignment(Pos.CENTER_LEFT);
+        adminNavBtn.setFocusTraversable(false);
+        adminNavBtn.setTooltip(new Tooltip("Enter the admin code to publish local items to the repository"));
+        adminNavBtn.setOnAction(e -> openAdminPanel());
+        adminNavBtn.setOnMouseEntered(e -> { if (!adminPanelOpen) applyNavStyle(adminNavBtn, false, true); });
+        adminNavBtn.setOnMouseExited(e -> { if (!adminPanelOpen) applyNavStyle(adminNavBtn, false, false); });
+        VBox publishBox = new VBox(4, adminNavBtn);
+        publishBox.setPadding(new Insets(4, 0, 10, 0));
+        side.getChildren().add(publishBox);
 
         Region grow = new Region();
         VBox.setVgrow(grow, Priority.ALWAYS);
@@ -557,10 +614,11 @@ public class HubState implements State {
         b.setAlignment(Pos.CENTER_LEFT);
         b.setFocusTraversable(false);
         b.setOnAction(e -> {
-            if (area == a && !newMapForm && renameKey == null) return;
+            if (area == a && !newMapForm && renameKey == null && !adminPanelOpen) return;
             area = a;
             newMapForm = false;
             renameKey = null;
+            closeTransientPanels();
             setNotice("", false);
             onFilterChanged();
         });
@@ -766,10 +824,23 @@ public class HubState implements State {
     }
 
     private void onFilterChanged() {
+        if (publishKey != null && !publishBusy) {
+            publishKey = null;
+            publishDraft = null;
+            publishError = "";
+        }
         ensureSelection();
         if (cardsScroll != null) cardsScroll.setVvalue(0);
         savedScrollV = 0;
         refreshAll();
+    }
+
+    private void closeTransientPanels() {
+        adminPanelOpen = false;
+        adminError = "";
+        publishKey = null;
+        publishDraft = null;
+        publishError = "";
     }
 
     private void selectKey(String key) {
@@ -781,6 +852,10 @@ public class HubState implements State {
         selectedKey = key;
         newMapForm = false;
         renameKey = null;
+        adminPanelOpen = false;
+        publishKey = null;
+        publishDraft = null;
+        publishError = "";
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(key), false);
         }
@@ -790,6 +865,7 @@ public class HubState implements State {
     private void showNewMapForm() {
         newMapForm = true;
         renameKey = null;
+        closeTransientPanels();
         setNotice("", false);
         styleAreaButtons();
         refreshDetail();
@@ -815,6 +891,8 @@ public class HubState implements State {
 
         styleAreaButtons();
         if (newMapNavBtn != null) applyNavStyle(newMapNavBtn, newMapForm, false);
+        if (adminNavBtn != null) applyNavStyle(adminNavBtn, adminPanelOpen, false);
+        if (adminNavStatus != null) adminNavStatus.setText(AdminSession.isSignedIn() ? "ON" : "OFF");
 
         // counts
         int allCount = 0, libCount = 0, updCount = 0;
@@ -1149,6 +1227,7 @@ public class HubState implements State {
             items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteEntry(e)));
         } else if (e.kind == ContentItem.Kind.CIRCUIT && e.isLocal()) {
             items.add(new ContextMenuPopup.Item("OPEN IN EDITOR", () -> openCircuitEditor(e)));
+            items.add(new ContextMenuPopup.Item("RENAME", () -> startRename(e)));
             items.add(new ContextMenuPopup.Item("DUPLICATE", () -> duplicateCircuit(e)));
             items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteEntry(e)));
         } else {
@@ -1159,6 +1238,13 @@ public class HubState implements State {
                 items.add(new ContextMenuPopup.Item("REPLACE WITH REPOSITORY", () -> requestDownload(e)));
             }
             if (items.size() == 1) items.add(ContextMenuPopup.Item.info("NO ACTIONS"));
+        }
+        if (AdminSession.isSignedIn() && e.isLocal()) {
+            items.add(new ContextMenuPopup.Item("", null, false));
+            items.add(new ContextMenuPopup.Item("PUBLISH TO REPOSITORY...", () -> {
+                selectKey(e.key);
+                openPublishForm(e);
+            }));
         }
         ContextMenuPopup.show(w, screenX, screenY, items);
     }
@@ -1428,6 +1514,20 @@ public class HubState implements State {
         detailFooter.getChildren().clear();
         detailBar = null;
         detailStatus = null;
+        publishBar = null;
+        publishStatus = null;
+        if (adminPanelOpen) {
+            detailFooter.setVisible(false);
+            detailFooter.setManaged(false);
+            buildAdminPanel();
+            return;
+        }
+        if (publishKey != null) {
+            detailFooter.setVisible(false);
+            detailFooter.setManaged(false);
+            buildPublishPanel();
+            return;
+        }
         if (newMapForm) {
             detailFooter.setVisible(false);
             detailFooter.setManaged(false);
@@ -1576,6 +1676,7 @@ public class HubState implements State {
                 boolean armed = e.key.equals(deleteArmedKey);
                 extra.getChildren().add(smallAction(armed ? "CONFIRM DELETE?" : "DELETE", armed, () -> confirmOrRunDelete(e)));
             } else if (e.kind == ContentItem.Kind.CIRCUIT) {
+                extra.getChildren().add(smallAction("RENAME", false, () -> startRename(e)));
                 extra.getChildren().add(smallAction("DUPLICATE", false, () -> duplicateCircuit(e)));
                 boolean armed = e.key.equals(deleteArmedKey);
                 extra.getChildren().add(smallAction(armed ? "CONFIRM DELETE?" : "DELETE", armed, () -> confirmOrRunDelete(e)));
@@ -1586,6 +1687,10 @@ public class HubState implements State {
             }
             if (e.status == LibraryEntry.Status.LOCAL && e.item != null) {
                 extra.getChildren().add(smallAction("REPLACE WITH REPOSITORY", false, () -> requestDownload(e)));
+            }
+            if (AdminSession.isSignedIn() && busyKey == null) {
+                extra.getChildren().add(smallAction(e.item != null ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY", false,
+                        () -> openPublishForm(e)));
             }
         }
 
@@ -1804,10 +1909,475 @@ public class HubState implements State {
         error.setManaged(true);
     }
 
+    // ============================================================
+    // Админ-режим и публикация в репозиторий
+    // ============================================================
+
+    private void openAdminPanel() {
+        adminPanelOpen = true;
+        adminError = "";
+        publishKey = null;
+        publishDraft = null;
+        publishError = "";
+        newMapForm = false;
+        renameKey = null;
+        setNotice("", false);
+        styleAreaButtons();
+        if (newMapNavBtn != null) applyNavStyle(newMapNavBtn, false, false);
+        if (adminNavBtn != null) applyNavStyle(adminNavBtn, true, false);
+        refreshDetail();
+    }
+
+    private Button bigPrimaryButton(String text, Runnable run) {
+        Button b = UiKit.button(text, colors, UiKit.ButtonKind.PRIMARY);
+        b.setMaxWidth(Double.MAX_VALUE);
+        b.setPrefHeight(40);
+        b.setMinHeight(40);
+        if (run != null) b.setOnAction(ev -> run.run());
+        b.setStyle(b.getStyle() + "-fx-font-size: 14px; -fx-pref-height: 40px; -fx-min-height: 40px;");
+        return b;
+    }
+
+    private Label wrappedLabel(String text, Color c, double size, boolean bold, double width) {
+        Label l = UiKit.label(text == null ? "" : text, c, size, bold);
+        l.setWrapText(true);
+        l.setMaxWidth(width);
+        l.setLineSpacing(2);
+        return l;
+    }
+
+    private void buildAdminPanel() {
+        detailBox.getChildren().add(detailCaption("ADMIN ACCESS"));
+        if (AdminSession.isSignedIn()) {
+            Label title = wrappedLabel("Publishing enabled", grid, 18, true, 318);
+            Label who = wrappedLabel("Signed in as @" + AdminSession.login()
+                            + ". The admin code is kept in memory only and is not saved to disk.",
+                    Color.web(colors.getGrid(), 0.68), 11, false, 318);
+            Label how = wrappedLabel("Pick a local map, circuit or texture pack in the library and press PUBLISH TO REPOSITORY "
+                            + "(or PUBLISH UPDATE for items already in the catalog). Files, generated preview, .meta.json and index.json "
+                            + "are committed to " + ContentService.REPO + " in one commit.",
+                    Color.web(colors.getGrid(), 0.62), 11, false, 318);
+            Button signOut = UiKit.smallButton("SIGN OUT", colors, UiKit.ButtonKind.DANGER);
+            signOut.setMaxWidth(Double.MAX_VALUE);
+            signOut.setOnAction(ev -> {
+                AdminSession.signOut();
+                adminPanelOpen = false;
+                publishKey = null;
+                publishDraft = null;
+                setNotice("Admin mode disabled", false);
+                ensureSelection();
+                refreshAll();
+            });
+            Button close = UiKit.smallButton("CLOSE", colors, UiKit.ButtonKind.SECONDARY);
+            close.setMaxWidth(Double.MAX_VALUE);
+            close.setOnAction(ev -> {
+                adminPanelOpen = false;
+                ensureSelection();
+                refreshAll();
+            });
+            detailBox.getChildren().addAll(title, who, how, signOut, close);
+            return;
+        }
+
+        Label title = wrappedLabel("Publish to repository", grid, 18, true, 318);
+        Label info = wrappedLabel("Enter the admin code — a GitHub fine-grained token with access only to " + ContentService.REPO
+                        + " and permission Contents: Read and write. GitHub verifies it on the server; without a valid code nothing can be uploaded. "
+                        + "The code is kept in memory until the app closes and is never written to disk.",
+                Color.web(colors.getGrid(), 0.66), 11, false, 318);
+        Label steps = wrappedLabel("GitHub → Settings → Developer settings → Fine-grained tokens: Repository access: Only "
+                        + ContentService.REPO + "; Permissions: Contents — Read and write; set a short expiry.",
+                Color.web(colors.getGrid(), 0.52), 10, false, 318);
+        detailBox.getChildren().addAll(title, info, steps, detailCaption("ADMIN CODE"));
+
+        PasswordField code = new PasswordField();
+        code.setPromptText("Admin code (GitHub token)");
+        code.setMaxWidth(Double.MAX_VALUE);
+        UiKit.styleField(code, colors, false);
+        code.focusedProperty().addListener((o, was, now) -> UiKit.styleField(code, colors, now));
+        code.textProperty().addListener((o, a, b) -> {
+            if (b != null && b.length() > 512) code.setText(a);
+        });
+        code.setDisable(adminBusy);
+
+        boolean hasErr = adminError != null && !adminError.isEmpty();
+        Label error = wrappedLabel(hasErr ? adminError : "", power, 10.5, true, 318);
+        error.setVisible(hasErr);
+        error.setManaged(hasErr);
+
+        detailBox.getChildren().addAll(code, error);
+
+        if (adminBusy) {
+            Label checking = wrappedLabel("Checking admin code with GitHub...", Color.web(colors.getGrid(), 0.62), 11, true, 318);
+            Button wait = bigPrimaryButton("CHECKING...", null);
+            wait.setDisable(true);
+            detailBox.getChildren().addAll(checking, wait);
+            return;
+        }
+
+        Runnable submit = () -> {
+            String raw = code.getText() == null ? "" : code.getText().trim();
+            code.clear();
+            adminError = "";
+            if (raw.isEmpty()) {
+                adminError = "Enter the admin code.";
+                refreshDetail();
+                return;
+            }
+            if (!AdminSession.isValidTokenFormat(raw)) {
+                adminError = "Invalid admin code format.";
+                refreshDetail();
+                return;
+            }
+            adminBusy = true;
+            refreshDetail();
+            AdminSession.signInAsync(raw, (ok, msg) -> {
+                adminBusy = false;
+                if (adminPanelOpen) {
+                    if (ok) {
+                        adminPanelOpen = false;
+                        setNotice("Admin mode enabled: publishing to " + ContentService.REPO, false);
+                        refreshAll();
+                    } else {
+                        adminError = msg == null ? "Sign in failed." : msg;
+                        refreshDetail();
+                    }
+                } else {
+                    refreshChrome();
+                }
+            });
+        };
+        Button signIn = bigPrimaryButton("SIGN IN", submit);
+        code.setOnAction(ev -> submit.run());
+        Button tokenPage = UiKit.smallButton("CREATE GITHUB TOKEN", colors, UiKit.ButtonKind.SECONDARY);
+        tokenPage.setMaxWidth(Double.MAX_VALUE);
+        tokenPage.setOnAction(ev -> openInBrowser("https://github.com/settings/personal-access-tokens/new"));
+        Button cancel = UiKit.smallButton("CANCEL", colors, UiKit.ButtonKind.SECONDARY);
+        cancel.setMaxWidth(Double.MAX_VALUE);
+        cancel.setOnAction(ev -> {
+            adminPanelOpen = false;
+            ensureSelection();
+            refreshAll();
+        });
+        detailBox.getChildren().addAll(signIn, tokenPage, cancel);
+        Platform.runLater(code::requestFocus);
+    }
+
+    private void openPublishForm(LibraryEntry e) {
+        if (e == null || !e.isLocal()) return;
+        if (!AdminSession.isSignedIn()) {
+            openAdminPanel();
+            return;
+        }
+        if (busyKey != null || publishBusy) return;
+        selectedKey = e.key;
+        newMapForm = false;
+        renameKey = null;
+        adminPanelOpen = false;
+        adminError = "";
+        publishKey = e.key;
+        publishError = "";
+        publishDraft = defaultPublishDraft(e);
+        for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
+            applyCardStyle(en.getValue(), en.getKey().equals(e.key), false);
+        }
+        refreshDetail();
+    }
+
+    private PublishDraft defaultPublishDraft(LibraryEntry e) {
+        PublishDraft d = new PublishDraft();
+        d.key = e.key;
+        d.kind = e.kind;
+        ContentItem it = e.item;
+        if (it != null) {
+            d.title = it.title == null || it.title.trim().isEmpty() ? e.displayTitle() : it.title;
+            // Переименованная локальная схема: если заголовок не был кастомным, по умолчанию берём новое имя.
+            if (e.kind == ContentItem.Kind.CIRCUIT && e.circuit != null && e.circuit.name != null && !e.circuit.name.trim().isEmpty()) {
+                String newName = e.circuit.name.trim();
+                String oldTitle = it.title == null ? "" : it.title.trim();
+                String oldName = it.name == null ? "" : it.name.trim();
+                if (!newName.equals(oldName) && (oldTitle.isEmpty() || oldTitle.equals(oldName))) d.title = newName;
+            }
+            d.description = it.description == null ? "" : it.description;
+            d.author = it.author == null ? "" : it.author;
+            d.tags = String.join(", ", it.tags);
+            d.version = String.valueOf(Math.min(9999, it.version + 1));
+        } else {
+            d.title = e.displayTitle();
+            if (e.kind == ContentItem.Kind.CIRCUIT && e.circuit != null && e.circuit.description != null) {
+                d.description = e.circuit.description;
+            }
+            String author = e.author != null && !e.author.trim().isEmpty() ? e.author.trim() : "";
+            if (author.isEmpty()) {
+                String ca = e.packColors.get("author");
+                if (ca != null && !ca.trim().isEmpty() && !"Unknown".equalsIgnoreCase(ca.trim())) author = ca.trim();
+            }
+            if (author.isEmpty()) author = AdminSession.login().isEmpty() ? "Community" : AdminSession.login();
+            d.author = author;
+            d.tags = "";
+            d.version = "1";
+        }
+        if (d.author == null || d.author.trim().isEmpty()) {
+            d.author = AdminSession.login().isEmpty() ? "Community" : AdminSession.login();
+        }
+        return d;
+    }
+
+    private void buildPublishPanel() {
+        LibraryEntry e = index == null ? null : index.findByKey(publishKey);
+        if (e == null) {
+            publishKey = null;
+            publishDraft = null;
+            refreshDetail();
+            return;
+        }
+        boolean update = e.item != null;
+        detailBox.getChildren().add(detailCaption(update ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY"));
+
+        if (publishBusy) {
+            Label title = wrappedLabel(e.displayTitle(), grid, 18, true, 318);
+            publishStatus = wrappedLabel(publishMessage == null || publishMessage.isEmpty() ? "Publishing..." : publishMessage,
+                    Color.web(colors.getGrid(), 0.68), 10.5, true, 318);
+            publishBar = new ProgressBar(publishProgress);
+            publishBar.setPrefWidth(318);
+            publishBar.setMaxWidth(318);
+            publishBar.setPrefHeight(10);
+            publishBar.setStyle("-fx-accent: " + UiKit.toHex(signal) + ";");
+            Button wait = bigPrimaryButton("PUBLISHING...", null);
+            wait.setDisable(true);
+            Label hint = wrappedLabel("Uploading files, preview, .meta.json and index.json as one commit. Do not close the app.",
+                    Color.web(colors.getGrid(), 0.5), 10, false, 318);
+            detailBox.getChildren().addAll(title, publishBar, publishStatus, wait, hint);
+            return;
+        }
+        if (publishDraft == null || !e.key.equals(publishDraft.key)) publishDraft = defaultPublishDraft(e);
+        final PublishDraft d = publishDraft;
+
+        Canvas prev = buildBand(e, DETAIL_W, DETAIL_BAND_H);
+        detailBox.getChildren().add(prev);
+        Label title = wrappedLabel(d.title, grid, 18, true, 318);
+        detailBox.getChildren().add(title);
+        String badgeText = update ? "UPDATE  v" + e.item.version + " \u2192 v" + d.version : "NEW ITEM";
+        HBox badges = new HBox(6, pill(e.kindLabel(), accentFor(e.kind), bg), pill(badgeText, update ? power : peg, bg));
+        badges.setAlignment(Pos.CENTER_LEFT);
+        detailBox.getChildren().add(badges);
+
+        detailBox.getChildren().add(detailCaption("TITLE"));
+        TextField titleF = UiKit.field(colors, d.title, 80);
+        titleF.setPromptText("Title");
+        detailBox.getChildren().add(titleF);
+
+        detailBox.getChildren().add(detailCaption("AUTHOR"));
+        TextField authorF = UiKit.field(colors, d.author, 60);
+        authorF.setPromptText("Author");
+        detailBox.getChildren().add(authorF);
+
+        detailBox.getChildren().add(detailCaption("TAGS (COMMA SEPARATED)"));
+        TextField tagsF = UiKit.field(colors, d.tags, 200);
+        tagsF.setPromptText("cpu, 8-bit, guide");
+        detailBox.getChildren().add(tagsF);
+
+        detailBox.getChildren().add(detailCaption("DESCRIPTION"));
+        TextArea descF = new TextArea(d.description == null ? "" : d.description);
+        descF.setWrapText(true);
+        descF.setPrefRowCount(3);
+        descF.setPrefHeight(74);
+        descF.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px;"
+                + "-fx-background-color: " + UiKit.toHex(bg) + ";"
+                + "-fx-text-fill: " + UiKit.toHex(grid) + ";"
+                + "-fx-control-inner-background: " + UiKit.toHex(bg) + ";"
+                + "-fx-highlight-fill: " + UiKit.toHex(signal) + ";"
+                + "-fx-highlight-text-fill: " + UiKit.toHex(bg) + ";"
+                + "-fx-border-color: " + UiKit.rgba(grid, 0.45) + "; -fx-border-width: 2; -fx-border-radius: 4;"
+                + "-fx-background-radius: 4; -fx-focus-color: transparent; -fx-faint-focus-color: transparent;"
+                + "-fx-prompt-text-fill: " + UiKit.rgba(grid, 0.42) + ";");
+        descF.textProperty().addListener((o, a, b) -> {
+            if (b != null && b.length() > 500) descF.setText(a);
+        });
+        detailBox.getChildren().add(descF);
+
+        detailBox.getChildren().add(detailCaption("VERSION"));
+        TextField verF = UiKit.field(colors, d.version, 5);
+        verF.setPrefWidth(90);
+        verF.setMaxWidth(90);
+        verF.setAlignment(Pos.CENTER);
+        detailBox.getChildren().add(verF);
+
+        detailBox.getChildren().add(detailCaption("REPOSITORY FILES"));
+        Label files = wrappedLabel(ContentPublisher.describeTarget(e) + " \u00B7 preview 640\u00D7260 PNG",
+                Color.web(colors.getGrid(), 0.56), 10, false, 318);
+        detailBox.getChildren().add(files);
+
+        if (publishError != null && !publishError.isEmpty()) {
+            Label err = wrappedLabel(publishError, power, 10.5, true, 318);
+            detailBox.getChildren().add(err);
+        }
+
+        Runnable submit = () -> submitPublish(e, d, titleF, authorF, tagsF, descF, verF);
+        Button publish = bigPrimaryButton("PUBLISH", submit);
+        Button cancel = UiKit.smallButton("CANCEL", colors, UiKit.ButtonKind.SECONDARY);
+        cancel.setMaxWidth(Double.MAX_VALUE);
+        cancel.setOnAction(ev -> {
+            publishKey = null;
+            publishDraft = null;
+            publishError = "";
+            refreshAll();
+        });
+        Label hint = wrappedLabel("One commit to " + ContentService.REPO + ": files, preview, .meta.json and index.json. The admin code is never included.",
+                Color.web(colors.getGrid(), 0.48), 9.5, false, 318);
+        detailBox.getChildren().addAll(publish, cancel, hint);
+        Platform.runLater(titleF::requestFocus);
+    }
+
+    private void submitPublish(LibraryEntry e, PublishDraft d, TextField titleF, TextField authorF,
+                               TextField tagsF, TextArea descF, TextField verF) {
+        if (publishBusy) return;
+        d.title = ContentPublisher.cleanLine(titleF.getText(), 80);
+        d.author = ContentPublisher.cleanLine(authorF.getText(), 60);
+        d.tags = tagsF.getText() == null ? "" : tagsF.getText().trim();
+        d.description = ContentPublisher.cleanLine(descF.getText(), 500);
+        d.version = verF.getText() == null ? "" : verF.getText().trim();
+        if (d.title.isEmpty()) {
+            publishError = "Title is required.";
+            refreshDetail();
+            return;
+        }
+        if (d.author.isEmpty()) {
+            publishError = "Author is required.";
+            refreshDetail();
+            return;
+        }
+        int version;
+        try {
+            version = Integer.parseInt(d.version);
+        } catch (NumberFormatException ex) {
+            version = -1;
+        }
+        if (version < 1 || version > 9999) {
+            publishError = "Version must be a number from 1 to 9999.";
+            refreshDetail();
+            return;
+        }
+        if (e.item != null && version <= e.item.version) {
+            publishError = "Version must be greater than the current v" + e.item.version + ".";
+            refreshDetail();
+            return;
+        }
+        List<String> tags;
+        try {
+            tags = ContentPublisher.cleanTags(ContentPublisher.splitTags(d.tags));
+        } catch (java.io.IOException ex) {
+            publishError = ex.getMessage();
+            refreshDetail();
+            return;
+        }
+        if (tags.size() > 8) {
+            publishError = "Too many tags (max 8).";
+            refreshDetail();
+            return;
+        }
+        byte[] png = LibraryPreviewRenderer.renderPng(e);
+        if (png == null) {
+            publishError = "Could not render preview for this item.";
+            refreshDetail();
+            return;
+        }
+        ContentPublisher.Meta meta = new ContentPublisher.Meta();
+        meta.title = d.title;
+        meta.description = d.description;
+        meta.author = d.author;
+        meta.tags = tags;
+        meta.version = version;
+
+        publishError = "";
+        publishBusy = true;
+        publishProgress = 0;
+        publishMessage = "Preparing...";
+        refreshDetail();
+        final LibraryEntry entry = e;
+        Thread t = new Thread(() -> {
+            try {
+                ContentPublisher.Result res = ContentPublisher.publish(entry.kind, entry, meta, png, (f, m) -> Platform.runLater(() -> {
+                    if (!publishBusy) return;
+                    publishProgress = f;
+                    publishMessage = m == null ? "" : m;
+                    if (publishBar != null) publishBar.setProgress(f);
+                    if (publishStatus != null) publishStatus.setText(publishMessage);
+                }));
+                Platform.runLater(() -> onPublishSuccess(res));
+            } catch (Throwable ex) {
+                Platform.runLater(() -> {
+                    publishBusy = false;
+                    publishProgress = 0;
+                    String msg = ex.getMessage();
+                    if (msg == null || msg.trim().isEmpty()) msg = ex.getClass().getSimpleName();
+                    publishError = msg;
+                    if (publishKey == null && index != null && index.findByKey(entry.key) != null) {
+                        publishKey = entry.key;
+                        selectedKey = entry.key;
+                    }
+                    if (mode == Mode.LIBRARY) refreshAll();
+                });
+            }
+        }, "logica-content-publish");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void onPublishSuccess(ContentPublisher.Result res) {
+        publishBusy = false;
+        publishProgress = 1;
+        publishKey = null;
+        publishDraft = null;
+        publishError = "";
+        service.applyCatalogText(res.indexJson);
+        try {
+            LibraryIndex fresh = LibraryIndex.load();
+            LibraryEntry ne = fresh.findByKey(res.itemKey);
+            if (ne != null && ne.item != null) {
+                String lf = ne.localFile;
+                if (lf == null || lf.isEmpty()) lf = ContentState.defaultLocalFile(ne.item);
+                state.markInstalled(ne.item, lf);
+            }
+        } catch (Exception ignored) {
+        }
+        setNotice("Published \"" + res.title + "\" to repository (v" + res.version + ")", false);
+        if (mode == Mode.LIBRARY) {
+            rememberScroll();
+            reloadIndex(res.itemKey);
+            restoreScrollSoon();
+            refreshChrome();
+        }
+    }
+
+    public boolean isAdminPanelOpen() {
+        return adminPanelOpen;
+    }
+
+    public boolean isPublishBusy() {
+        return publishBusy;
+    }
+
+    public String getPublishKey() {
+        return publishKey;
+    }
+
+    public String getPublishError() {
+        return publishError == null ? "" : publishError;
+    }
+
+    public String getAdminError() {
+        return adminError == null ? "" : adminError;
+    }
+
+    public void openAdminPanelFromHub() {
+        if (mode == Mode.LIBRARY) openAdminPanel();
+    }
+
     private void startRename(LibraryEntry e) {
         if (e == null || !e.isLocal() || busyKey != null) return;
         selectedKey = e.key;
         newMapForm = false;
+        closeTransientPanels();
         renameKey = e.key;
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(selectedKey), false);
@@ -2507,6 +3077,7 @@ public class HubState implements State {
         query = "";
         newMapForm = false;
         renameKey = null;
+        closeTransientPanels();
         selectedKey = null;
         buildRoot();
         ensureSelection();

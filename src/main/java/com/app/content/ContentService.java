@@ -206,11 +206,17 @@ public final class ContentService {
             Path p = Path.of(URI.create(url));
             return Files.readString(p, StandardCharsets.UTF_8);
         }
+        // Cache-buster: raw.githubusercontent.com может отдавать закэшированный index.json
+        // несколько минут после коммита; уникальный query-параметр сбрасывает кэш CDN.
+        String fetchUrl = url;
+        if (fetchUrl.startsWith("https://") || fetchUrl.startsWith("http://")) {
+            fetchUrl += (fetchUrl.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
+        }
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(6))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+        HttpRequest req = HttpRequest.newBuilder(URI.create(fetchUrl))
                 .timeout(Duration.ofSeconds(12))
                 .header("Accept", "application/json")
                 .header("User-Agent", "Logica-Sandbox/" + AppVersion.current())
@@ -219,6 +225,27 @@ public final class ContentService {
         HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (resp.statusCode() != 200) throw new IOException("HTTP " + resp.statusCode());
         return resp.body();
+    }
+
+    /**
+     * Применяет свежий index.json локально (например, сразу после публикации из приложения),
+     * не дожидаясь обновления кэша raw.githubusercontent.com.
+     */
+    public boolean applyCatalogText(String json) {
+        try {
+            ContentCatalog fresh = ContentCatalog.parse(json);
+            synchronized (lock) {
+                catalog = fresh;
+                fromCache = false;
+                lastError = "";
+                lastRefreshAt = System.currentTimeMillis();
+            }
+            writeCache(json);
+            notifyListeners();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** Полный URL ресурса относительно index.json; relativeEncoded — путь как в index.json (уже encoded). */
