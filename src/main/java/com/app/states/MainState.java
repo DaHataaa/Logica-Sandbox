@@ -7,6 +7,7 @@ import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitFactory;
 import com.app.circuit.CircuitFastTable;
 import com.app.circuit.CircuitInstance;
+import com.app.circuit.CircuitPathTable;
 import com.app.circuit.CircuitRenderer;
 import com.app.core.*;
 import com.app.graphics.Camera;
@@ -1843,10 +1844,12 @@ public class MainState implements State {
 
     private void onFastButtonClicked(CircuitInstance inst) {
         if (inst == null || stateExited || fastCompiling.contains(inst.id)) return;
-        CircuitFastTable existing = inst.fastTable;
-        if (existing != null && existing.def == inst.def) {
+        if (inst.hasFastTable() || inst.hasFastPath()) {
             inst.fastEnabled = !inst.fastEnabled;
             inst.fastSignalVersion++;
+            if (inst.hasFastPath()) {
+                showFastToast(inst, inst.fastEnabled ? "PATH MODE ON" : "PATH MODE OFF");
+            }
             renderer.invalidateCircuitPreviews();
             simulationEngine.markWorldChanged();
             world.bumpRenderRevision();
@@ -1885,6 +1888,20 @@ public class MainState implements State {
             requestRender();
             return;
         }
+        if (res.pathMode()) {
+            inst.fastTable = null;
+            inst.fastPath = res.path;
+            inst.fastEnabled = true;
+            inst.fastInputMask = 0L;
+            inst.fastSignalVersion++;
+            renderer.invalidateCircuitPreviews();
+            simulationEngine.markWorldChanged();
+            world.bumpRenderRevision();
+            requestRender();
+            showFastToast(inst, "PATH MODE: " + res.path.summary() + " (CYCLE)");
+            return;
+        }
+        inst.fastPath = null;
         inst.fastTable = res.table;
         inst.fastEnabled = true;
         inst.fastInputMask = 0L;
@@ -1916,8 +1933,10 @@ public class MainState implements State {
         for (CircuitInstance inst : list) {
             if (inst.layer != layer) continue;
             if (!inst.fastEnabled) continue;
-            CircuitFastTable ft = inst.fastTable;
-            if (ft == null || ft.def != inst.def) continue;
+            boolean hasTable = inst.fastTable != null && inst.fastTable.def == inst.def;
+            boolean hasPath = inst.fastPath != null && inst.fastPath.def == inst.def;
+            if (!hasTable && !hasPath) continue;
+            Color accent = hasPath ? Color.web(colors.getBridge()) : Color.web(colors.getSignalOn());
             double[] b = circuitScreenBounds(inst);
             if (b == null) continue;
             double x1 = b[0], y1 = b[1], x2 = b[2], y2 = b[3];
@@ -1931,9 +1950,9 @@ public class MainState implements State {
                 gc.beginPath();
                 gc.rect(x1, y1, w, h);
                 gc.clip();
-                gc.setFill(Color.web(colors.getSignalOn(), 0.055));
+                gc.setFill(Color.color(accent.getRed(), accent.getGreen(), accent.getBlue(), 0.055));
                 gc.fillRect(x1, y1, w, h);
-                gc.setStroke(Color.web(colors.getSignalOn(), 0.26));
+                gc.setStroke(Color.color(accent.getRed(), accent.getGreen(), accent.getBlue(), 0.26));
                 gc.setLineWidth(lw);
                 for (double off = -h; off <= w + h; off += step) {
                     gc.strokeLine(x1 + off, y1, x1 + off + h, y2);
@@ -1947,11 +1966,34 @@ public class MainState implements State {
             gc.save();
             try {
                 double bw = Math.max(0.8, cellPx * 0.07);
-                gc.setStroke(Color.web(colors.getSignalOn(), 0.75));
+                gc.setStroke(Color.color(accent.getRed(), accent.getGreen(), accent.getBlue(), 0.75));
                 gc.setLineWidth(bw);
+                // Путевой режим (схема с циклом) — пунктирная рамка, чтобы отличать от табличной предкомпиляции.
+                if (hasPath) gc.setLineDashes(Math.max(4.0, cellPx * 0.45), Math.max(2.5, cellPx * 0.28));
                 gc.strokeRect(x1 + bw / 2, y1 + bw / 2, Math.max(0.0, w - bw), Math.max(0.0, h - bw));
+                if (hasPath) gc.setLineDashes();
             } finally {
                 gc.restore();
+            }
+            if (hasPath && cellPx >= 5 && w >= 44 && h >= 22) {
+                gc.save();
+                try {
+                    double fs = Math.max(8.0, Math.min(11.0, cellPx * 0.40));
+                    String tag = "PATH";
+                    double tw = tag.length() * fs * 0.68 + 10;
+                    double th = fs + 6;
+                    double tx = Math.max(x1 + 3, x2 - tw - 3);
+                    double ty = y1 + 3;
+                    gc.setFill(Color.color(accent.getRed(), accent.getGreen(), accent.getBlue(), 0.94));
+                    gc.fillRoundRect(tx, ty, tw, th, 4, 4);
+                    gc.setFill(UiKit.contrastOn(accent));
+                    gc.setFont(Font.font("Monospaced", FontWeight.BOLD, fs));
+                    gc.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
+                    gc.setTextBaseline(javafx.geometry.VPos.CENTER);
+                    gc.fillText(tag, tx + 5, ty + th / 2.0 + 0.5);
+                } finally {
+                    gc.restore();
+                }
             }
         }
     }
@@ -1969,7 +2011,9 @@ public class MainState implements State {
             if (b == null) continue;
             double cx = b[0], cy = b[1], r = b[2];
             boolean hasTable = inst.fastTable != null && inst.fastTable.def == inst.def;
-            boolean on = hasTable && inst.fastEnabled;
+            boolean hasPath = inst.fastPath != null && inst.fastPath.def == inst.def;
+            boolean hasPlan = hasTable || hasPath;
+            boolean on = hasPlan && inst.fastEnabled;
             boolean compiling = fastCompiling.contains(inst.id);
             boolean errorFlash = !on && fastToastText != null && fastToastCircuitId == inst.id && now < fastToastUntilNanos;
             gc.save();
@@ -1992,19 +2036,25 @@ public class MainState implements State {
                     gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
                     boltColor = Color.web(colors.getArrow(), pulse);
                 } else if (on) {
-                    Color sig = Color.web(colors.getSignalOn());
+                    Color sig = hasPath ? Color.web(colors.getBridge()) : Color.web(colors.getSignalOn());
                     gc.setFill(sig);
                     gc.fillOval(cx - r, cy - r, r * 2, r * 2);
                     gc.setStroke(Color.web(colors.getBackground(), 0.9));
                     gc.setLineWidth(baseLw);
                     gc.strokeOval(cx - r, cy - r, r * 2, r * 2);
-                    boltColor = Color.web(colors.getBackground());
+                    if (hasPath) {
+                        // Путевой режим: дополнительное кольцо вокруг кнопки.
+                        gc.setStroke(UiKit.contrastOn(sig));
+                        gc.setLineWidth(Math.max(1.0, baseLw * 0.55));
+                        gc.strokeOval(cx - r * 0.68, cy - r * 0.68, r * 1.36, r * 1.36);
+                    }
+                    boltColor = UiKit.contrastOn(sig);
                 } else {
                     gc.setFill(Color.web(colors.getBackground(), 0.88));
                     gc.fillOval(cx - r, cy - r, r * 2, r * 2);
                     Color stroke = hasTable
                             ? Color.web(colors.getArrow(), 0.85)
-                            : Color.web(colors.getGrid(), 0.65);
+                            : hasPath ? Color.web(colors.getBridge(), 0.9) : Color.web(colors.getGrid(), 0.65);
                     gc.setStroke(stroke);
                     gc.setLineWidth(baseLw * 0.9);
                     gc.strokeOval(cx - r, cy - r, r * 2, r * 2);

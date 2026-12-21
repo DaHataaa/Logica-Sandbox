@@ -108,6 +108,26 @@ struct CircuitRT {
     uint64_t fastInputMask = 0;
     std::vector<uint64_t> fastTable;
 
+    // Путевой fast-режим для схем с циклом: цепочки arrow->arrow проходят за такт.
+    bool pathActive = false;
+    std::vector<int32_t> arrowNext;
+    int fastSteps = 0;
+
+    void setPath(int cells, const int64_t* plan) {
+        if (cells <= 0 || !plan) {
+            bool was = pathActive;
+            pathActive = false;
+            arrowNext.clear();
+            if (was) signalVersion.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        bool changed = !pathActive || (int) arrowNext.size() != cells;
+        arrowNext.resize(cells);
+        for (int i = 0; i < cells; i++) arrowNext[i] = (int32_t) plan[i];
+        pathActive = true;
+        if (changed) signalVersion.fetch_add(1, std::memory_order_relaxed);
+    }
+
     void setFast(int inputs, int words, const int64_t* table) {
         if (inputs < 0 || words <= 0 || !table) {
             bool was = fastActive;
@@ -212,6 +232,9 @@ struct CircuitRT {
         fastWords = 0;
         fastInputMask = 0;
         fastTable.clear();
+        pathActive = false;
+        arrowNext.clear();
+        fastSteps = 0;
     }
 
     void contributeForwardInitial(int sid, int delta) {
@@ -351,6 +374,17 @@ struct CircuitRT {
                 }
             }
         }
+        if (pathActive && types[targetIdx] == TYPE_ARROW) resolveArrowFast(targetIdx);
+    }
+
+    void resolveArrowFast(int arrowIdx) {
+        if (++fastSteps > n * 8 + 16) return;
+        bool newState = computeNextState(arrowIdx);
+        if (newState == (signals[arrowIdx] != 0)) return;
+        signals[arrowIdx] = newState ? 1 : 0;
+        states[arrowIdx] = newState ? 1 : 0;
+        signalVersion.fetch_add(1, std::memory_order_relaxed);
+        propagateChange(arrowIdx, newState ? 1 : -1);
     }
 
     void propagateChange(int sid, int delta) {
@@ -409,6 +443,7 @@ struct CircuitRT {
 
     bool tick() {
         if (dirtyCount == 0) return false;
+        fastSteps = 0;
         int pc = 0;
         for (int i = 0; i < dirtyCount; i++) {
             int id = dirty[i];
@@ -420,7 +455,13 @@ struct CircuitRT {
         if (pc > 0) signalVersion.fetch_add(1, std::memory_order_relaxed);
         for (int i = 0; i < pc; i++) {
             int id = pending[i];
-            bool newState = signals[id] == 0;
+            bool newState;
+            if (pathActive) {
+                newState = computeNextState(id);
+                if (newState == (signals[id] != 0)) continue;
+            } else {
+                newState = signals[id] == 0;
+            }
             signals[id] = newState ? 1 : 0;
             states[id] = newState ? 1 : 0;
             propagateChange(id, newState ? 1 : -1);
@@ -807,6 +848,7 @@ struct Engine {
             int fastIn = hd[8];
             int fastWords = hd[9];
             int fastOff = hd[10];
+            int cellCount = hd[5];
             alive.insert(id);
             auto it = circuitMap.find(id);
             CircuitRT* cr;
@@ -833,8 +875,13 @@ struct Engine {
             }
             if (fastIn >= 0 && fastWords > 0 && fastTables) {
                 cr->setFast(fastIn, fastWords, fastTables + fastOff);
+                cr->setPath(0, nullptr);
+            } else if (fastIn == -2 && fastTables) {
+                cr->setFast(-1, 0, nullptr);
+                cr->setPath(cellCount, fastTables + fastOff);
             } else {
                 cr->setFast(-1, 0, nullptr);
+                cr->setPath(0, nullptr);
             }
             for (size_t pi = 0; pi < cr->ports.size(); pi++) {
                 int pw = cr->ports[pi].pinWorld;

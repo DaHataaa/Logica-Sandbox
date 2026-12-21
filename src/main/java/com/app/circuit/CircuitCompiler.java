@@ -12,15 +12,22 @@ import java.util.Arrays;
 public final class CircuitCompiler {
     public static final class Result {
         public final CircuitFastTable table;
+        public final CircuitPathTable path;
         public final String error;
 
-        private Result(CircuitFastTable table, String error) {
+        private Result(CircuitFastTable table, CircuitPathTable path, String error) {
             this.table = table;
+            this.path = path;
             this.error = error;
         }
 
         public boolean ok() {
-            return table != null;
+            return table != null || path != null;
+        }
+
+        /** true — схема с циклом скомпилирована в путь стрелок, а не в таблицу истинности. */
+        public boolean pathMode() {
+            return table == null && path != null;
         }
     }
 
@@ -282,6 +289,8 @@ public final class CircuitCompiler {
                         else sig[i] = 0L;
                     }
                     if (!iterateToFixedPoint(sig, scratch, valid, maxIter, n, types, deps, extDeps, inBits)) {
+                        CircuitPathTable plan = buildPathTable(def, types, dirs, layers, layerSize, w, h);
+                        if (plan != null) return new Result(null, plan, null);
                         return error("Loop detected: oscillation");
                     }
                     System.arraycopy(sig, 0, firstFixed, 0, n);
@@ -294,11 +303,15 @@ public final class CircuitCompiler {
                         else sig[i] = initSignal[i] ? 0L : -1L;
                     }
                     if (!iterateToFixedPoint(sig, scratch, valid, maxIter, n, types, deps, extDeps, inBits)) {
+                        CircuitPathTable plan = buildPathTable(def, types, dirs, layers, layerSize, w, h);
+                        if (plan != null) return new Result(null, plan, null);
                         return error("Loop detected: oscillation");
                     }
                     for (int i = 0; i < n; i++) {
                         if (types[i] == World.TYPE_EMPTY) continue;
                         if (((sig[i] ^ firstFixed[i]) & valid) != 0L) {
+                            CircuitPathTable plan = buildPathTable(def, types, dirs, layers, layerSize, w, h);
+                            if (plan != null) return new Result(null, plan, null);
                             return error("Loop detected: stateful feedback");
                         }
                     }
@@ -318,7 +331,90 @@ public final class CircuitCompiler {
         } catch (OutOfMemoryError oom) {
             return error("Not enough memory for truth table");
         }
-        return new Result(new CircuitFastTable(def, inCount, portCount, portWords, rows, table), null);
+        return new Result(new CircuitFastTable(def, inCount, portCount, portWords, rows, table), null, null);
+    }
+
+    /**
+     * Путевая предкомпиляция для схем с циклом: находим цепочки стрелок arrow -> arrow,
+     * которые можно схлопнуть в один такт. Логические блоки (and/or/xor/not/peg/getter)
+     * остаются как есть и считаются потактово, поэтому цикл/память не ломаются.
+     */
+    private static CircuitPathTable buildPathTable(CircuitDefinition def, int[] types, int[] dirs,
+                                                   int layers, int layerSize, int w, int h) {
+        int n = types.length;
+        int[] out = new int[n];
+        Arrays.fill(out, -1);
+        for (int l = 0; l < layers; l++) {
+            int base = l * layerSize;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int i = base + y * w + x;
+                    int t = types[i];
+                    int d = dirs[i];
+                    int nx, ny;
+                    if (t == World.TYPE_ARROW || t == World.TYPE_AND || t == World.TYPE_OR
+                            || t == World.TYPE_XOR || t == World.TYPE_NOT) {
+                        nx = x + DX[d];
+                        ny = y + DY[d];
+                    } else if (t == World.TYPE_BRIDGE) {
+                        nx = x + DX[d] * 2;
+                        ny = y + DY[d] * 2;
+                    } else {
+                        continue;
+                    }
+                    if (nx >= 0 && nx < w && ny >= 0 && ny < h) out[i] = base + ny * w + nx;
+                }
+            }
+        }
+        int[] arrowNext = new int[n];
+        Arrays.fill(arrowNext, -1);
+        int[] incoming = new int[n];
+        int links = 0;
+        for (int i = 0; i < n; i++) {
+            if (types[i] == World.TYPE_ARROW && out[i] >= 0 && types[out[i]] == World.TYPE_ARROW) {
+                arrowNext[i] = out[i];
+                incoming[out[i]]++;
+                links++;
+            }
+        }
+        if (links == 0) return null;
+        int chains = 0;
+        int maxLen = 0;
+        boolean[] visited = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            if (arrowNext[i] < 0 || incoming[i] != 0 || visited[i]) continue;
+            int len = 1;
+            int cur = i;
+            visited[cur] = true;
+            while (arrowNext[cur] >= 0 && len < n) {
+                cur = arrowNext[cur];
+                if (visited[cur]) break;
+                visited[cur] = true;
+                len++;
+            }
+            if (len >= 2) {
+                chains++;
+                if (len > maxLen) maxLen = len;
+            }
+        }
+        // Чистые кольца из стрелок (без входа извне) тоже считаем путями.
+        for (int i = 0; i < n; i++) {
+            if (arrowNext[i] < 0 || visited[i]) continue;
+            int len = 1;
+            int cur = i;
+            visited[cur] = true;
+            while (arrowNext[cur] >= 0 && len < n) {
+                cur = arrowNext[cur];
+                if (visited[cur]) break;
+                visited[cur] = true;
+                len++;
+            }
+            if (len >= 2) {
+                chains++;
+                if (len > maxLen) maxLen = len;
+            }
+        }
+        return new CircuitPathTable(def, n, arrowNext, links, chains, Math.max(2, maxLen));
     }
 
     private static boolean iterateToFixedPoint(long[] cur, long[] nxt, long valid, int maxIter,
@@ -392,6 +488,6 @@ public final class CircuitCompiler {
     }
 
     private static Result error(String msg) {
-        return new Result(null, msg);
+        return new Result(null, null, msg);
     }
 }

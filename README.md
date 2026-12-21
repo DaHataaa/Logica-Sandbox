@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.5.9.zip`.
+2. Распакуй `Logica-Sandbox-2.6.0.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -59,7 +59,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.9.jar
+# → target/Logica-Sandbox-2.6.0.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -141,10 +141,16 @@ mvn javafx:run
 - В руке: `LMC` / `V` — штамп; `Ctrl+D` / `Ctrl+A` — вращение; `Shift+W/A/S/D` — отражение;
   `D` / `Esc` — отмена.
 - Удалить установленную схему: `R` по любой клетке корпуса.
-- **Fast mode**: кнопка-молния в правом верхнем углу установленного чипа компилирует комбинационную
-  схему в таблицу истинности (один тик на чип). Повторный клик включает/выключает режим; таблица
-  живёт только в текущей сессии и сбрасывается при удалении или изменении блока. Схемы с циклами
-  не компилируются — кнопка покажет ошибку.
+- **Fast mode**: кнопка-молния в правом верхнем углу установленного чипа ускоряет схему.
+  - Обычная (комбинационная) схема компилируется в **таблицу истинности** — один такт на чип;
+    активный режим: оранжевая молния, сплошная штриховка и рамка.
+  - Если в схеме найден **цикл** (петля обратной связи), таблица истинности неприменима — включается
+    **PATH-режим**: логические блоки считаются как обычно, а цепочки стрелок `arrow → arrow → …`
+    предкомпилируются в пути и весь путь загорается за один такт. Это не обычная предкомпиляция:
+    на схеме рисуется синяя пунктирная рамка с тегом `PATH`, молния становится синей с кольцом,
+    а при включении показывается тост `FAST: PATH MODE: … (CYCLE)`.
+  - Повторный клик включает/выключает режим; таблица и путевой план живут только в текущей сессии
+    и сбрасываются при удалении или изменении блока.
 
 ### Мастер схемы
 
@@ -496,7 +502,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.9.jar
+# → target/Logica-Sandbox-2.6.0.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -539,14 +545,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.5.9.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.6.0.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.5.9 `
+  --app-version 2.6.0 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.5.9.jar `
+  --main-jar Logica-Sandbox-2.6.0.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

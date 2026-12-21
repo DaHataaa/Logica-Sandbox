@@ -3,6 +3,7 @@ package com.app.core;
 import com.app.Config;
 import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitFastTable;
+import com.app.circuit.CircuitPathTable;
 import com.app.circuit.CircuitInstance;
 import com.app.circuit.CircuitRuntime;
 import com.app.circuit.Port;
@@ -128,6 +129,13 @@ public class SimulationEngine {
         CircuitFastTable ft = inst.fastTable;
         if (ft == null || ft.def != inst.def) return null;
         return ft;
+    }
+
+    private static CircuitPathTable pathTableFor(CircuitInstance inst) {
+        if (inst == null || !inst.fastEnabled) return null;
+        CircuitPathTable pt = inst.fastPath;
+        if (pt == null || pt.def != inst.def) return null;
+        return pt;
     }
 
     private static final int[] DX = {0, 1, 0, -1};
@@ -509,6 +517,9 @@ public class SimulationEngine {
             if (ft != null) {
                 fastTables[i] = ft;
                 totalFastLongs += ft.table.length;
+            } else {
+                CircuitPathTable pt = pathTableFor(inst);
+                if (pt != null) totalFastLongs += pt.cells;
             }
         }
         p.cells = new int[totalCells];
@@ -544,9 +555,21 @@ public class SimulationEngine {
                 System.arraycopy(ft.table, 0, p.fastTables, fastOff, ft.table.length);
                 fastOff += ft.table.length;
             } else {
-                p.meta[mb + 8] = -1;
-                p.meta[mb + 9] = 0;
-                p.meta[mb + 10] = 0;
+                CircuitPathTable pt = pathTableFor(inst);
+                if (pt != null) {
+                    // meta[8] == -2 — путевой режим (цикл): дальше лежит arrowNext по клеткам.
+                    p.meta[mb + 8] = -2;
+                    p.meta[mb + 9] = 0;
+                    p.meta[mb + 10] = fastOff;
+                    for (int k = 0; k < pt.cells && k < pt.arrowNext.length; k++) {
+                        p.fastTables[fastOff + k] = pt.arrowNext[k];
+                    }
+                    fastOff += pt.cells;
+                } else {
+                    p.meta[mb + 8] = -1;
+                    p.meta[mb + 9] = 0;
+                    p.meta[mb + 10] = 0;
+                }
             }
             int cellPos = cellOff;
             for (int l = 0; l < cl; l++) {
@@ -1416,7 +1439,10 @@ public class SimulationEngine {
         for (CircuitInstance inst : activeCircuits) {
             if (fastTableFor(inst) != null) continue;
             CircuitRuntime rt = circuitRuntimes.get(inst.id);
-            if (rt != null) rt.tick();
+            if (rt != null) {
+                rt.setFastPath(pathTableFor(inst));
+                rt.tick();
+            }
         }
 
         // Фаза 3: записываем сигналы портов в мир.

@@ -20,6 +20,8 @@ public class CircuitInstance {
     // Fast mode: только на время текущей сессии, не сериализуется в карту.
     public transient volatile boolean fastEnabled;
     public transient volatile CircuitFastTable fastTable;
+    /** Путевой режим для схем с циклом (не таблица истинности): схлопывает цепочки стрелок. */
+    public transient volatile CircuitPathTable fastPath;
     public transient volatile int fastSignalVersion;
     public transient long fastInputMask;
     public transient boolean[] fastPreviewSignals;
@@ -27,8 +29,19 @@ public class CircuitInstance {
     public void clearFastState() {
         fastEnabled = false;
         fastTable = null;
+        fastPath = null;
         fastSignalVersion++;
         fastPreviewSignals = null;
+    }
+
+    /** Есть ли готовая таблица истинности (обычная предкомпиляция). */
+    public boolean hasFastTable() {
+        return fastTable != null && fastTable.def == def;
+    }
+
+    /** Есть ли путевой план для схемы с циклом. */
+    public boolean hasFastPath() {
+        return fastPath != null && fastPath.def == def;
     }
 
     private transient int fw;

@@ -39,6 +39,11 @@ public class CircuitRuntime {
     private int nextDirtyCount = 0;
     private volatile int signalVersion = 0;
 
+    // Путевой fast-режим для схем с циклом: цепочки arrow->arrow проходят за один такт.
+    private CircuitPathTable pathPlan;
+    private boolean pathFast = false;
+    private int fastSteps = 0;
+
     public final int[] pinCell;
     public final boolean[] pinIsOut;
     private final boolean[] extState;
@@ -287,9 +292,21 @@ public class CircuitRuntime {
         }
     }
 
+    /** Включить/выключить путевой режим (план из CircuitCompiler для схемы с циклом). */
+    public void setFastPath(CircuitPathTable plan) {
+        if (this.pathPlan == plan) return;
+        this.pathPlan = plan;
+        this.pathFast = plan != null;
+    }
+
+    public boolean isPathFast() {
+        return pathFast;
+    }
+
     public void tick() {
         if (dirtyCount == 0) return;
 
+        fastSteps = 0;
         int pc = 0;
         for (int i = 0; i < dirtyCount; i++) {
             int id = dirty[i];
@@ -302,7 +319,14 @@ public class CircuitRuntime {
 
         for (int i = 0; i < pc; i++) {
             int id = pending[i];
-            boolean newState = !signals[id];
+            boolean newState;
+            if (pathFast) {
+                // Стрелка могла переключиться раньше в этом же такте при схлопывании пути.
+                newState = computeNextState(id);
+                if (newState == signals[id]) continue;
+            } else {
+                newState = !signals[id];
+            }
             signals[id] = newState;
             states[id] = newState;
             propagateChange(id, newState ? +1 : -1);
@@ -479,5 +503,21 @@ public class CircuitRuntime {
                 }
             }
         }
+        if (pathFast && types[targetIdx] == World.TYPE_ARROW) resolveArrowFast(targetIdx);
+    }
+
+    /**
+     * Путевой режим: стрелка получает дельту и оценивается сразу в этом же такте;
+     * если она переключилась — её сигнал тут же идёт дальше по цепочке стрелок.
+     * Логические блоки не трогаем: они, как и раньше, ждут следующего такта.
+     */
+    private void resolveArrowFast(int arrowIdx) {
+        if (++fastSteps > n * 8 + 16) return;
+        boolean newState = computeNextState(arrowIdx);
+        if (newState == signals[arrowIdx]) return;
+        signals[arrowIdx] = newState;
+        states[arrowIdx] = newState;
+        signalVersion++;
+        propagateChange(arrowIdx, newState ? +1 : -1);
     }
 }
