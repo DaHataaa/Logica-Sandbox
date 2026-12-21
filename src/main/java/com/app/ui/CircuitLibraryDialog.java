@@ -511,6 +511,8 @@ public class CircuitLibraryDialog {
         });
         HBox pvTools = new HBox(4, pvBitsBtn, pvFitBtn);
         pvTools.setAlignment(Pos.TOP_RIGHT);
+        pvTools.setMaxSize(javafx.scene.layout.Region.USE_PREF_SIZE, javafx.scene.layout.Region.USE_PREF_SIZE);
+        pvTools.setPickOnBounds(false);
         StackPane.setAlignment(pvTools, Pos.TOP_RIGHT);
         StackPane.setMargin(pvTools, new Insets(6, 6, 0, 0));
         previewCard.getChildren().add(pvTools);
