@@ -243,7 +243,12 @@ public final class CircuitRenderer {
                     }
                     drawArrowHead(gc, px + cellSize / 2, py + cellSize / 2, dx, dy, cellSize * 0.34, arrowFill);
 
-                    String label = p.label == null ? "" : p.label.trim();
+                    String label;
+                    if (p.isBusPort()) {
+                        label = def.busNumbersExpanded ? String.valueOf(p.bit) : "";
+                    } else {
+                        label = p.label == null ? "" : p.label.trim();
+                    }
                     if (!label.isEmpty() && cellSize >= 7) {
                         int len = label.length();
                         double fs = Math.min(cellSize * 0.48, cellSize * 0.84 / (0.62 * Math.max(1, len)));
@@ -255,9 +260,85 @@ public final class CircuitRenderer {
                         gc.fillText(label, px + cellSize / 2, py + cellSize / 2 + fs * 0.04);
                     }
                 }
+                if (cellSize >= 5) {
+                    drawBusLabels(gc, colors, def, r, mirrored, originX, originY, cellSize, fw, fh, defW, defH);
+                }
             }
         } finally {
             gc.restore();
+        }
+    }
+
+    private static void drawBusLabels(GraphicsContext gc, Colors colors, CircuitDefinition def,
+                                      int r, boolean mirrored, double originX, double originY,
+                                      double cellSize, int fw, int fh, int defW, int defH) {
+        if (def.ports == null || def.ports.isEmpty()) return;
+        Color busColor = Color.web(colors.raw.getArrow(), 0.72);
+        for (CircuitBuses.Group g : CircuitBuses.groupsOf(def.ports)) {
+            if (g.ports == null || g.ports.isEmpty()) continue;
+            int minOx = Integer.MAX_VALUE, maxOx = Integer.MIN_VALUE;
+            int minOy = Integer.MAX_VALUE, maxOy = Integer.MIN_VALUE;
+            Side side = null;
+            for (Port p : g.ports) {
+                if (side == null) side = p.side;
+                int bx = def.portBlockX(p);
+                int by = def.portBlockY(p);
+                int ox = CircuitInstance.orientCellX(bx, by, defW, defH, r, mirrored);
+                int oy = CircuitInstance.orientCellY(bx, by, defW, defH, r, mirrored);
+                if (ox < minOx) minOx = ox;
+                if (ox > maxOx) maxOx = ox;
+                if (oy < minOy) minOy = oy;
+                if (oy > maxOy) maxOy = oy;
+            }
+            if (side == null) continue;
+            Side ws = CircuitInstance.orientSide(side, r, mirrored);
+            double x1 = originX + minOx * cellSize;
+            double x2 = originX + (maxOx + 1) * cellSize;
+            double y1 = originY + minOy * cellSize;
+            double y2 = originY + (maxOy + 1) * cellSize;
+
+            // Скобка шины вдоль внутреннего края рамки.
+            gc.setStroke(busColor);
+            gc.setLineWidth(Math.max(1.2, cellSize * 0.08));
+            if (ws == Side.TOP || ws == Side.BOTTOM) {
+                double ly = ws == Side.TOP ? originY + cellSize * 0.98 : originY + fh * cellSize - cellSize * 0.98;
+                gc.strokeLine(x1 + cellSize * 0.15, ly, x2 - cellSize * 0.15, ly);
+            } else {
+                double lx = ws == Side.LEFT ? originX + cellSize * 0.98 : originX + fw * cellSize - cellSize * 0.98;
+                gc.strokeLine(lx, y1 + cellSize * 0.15, lx, y2 - cellSize * 0.15);
+            }
+
+            if (def.busNumbersExpanded) continue;
+            String text = g.name + "[" + g.msb + ":" + g.lsb + "]";
+            int len = Math.max(1, text.length());
+            double span = (ws == Side.TOP || ws == Side.BOTTOM) ? (x2 - x1) : (y2 - y1);
+            double maxFs = Math.min(cellSize * 0.62, span * 0.85 / (0.62 * len));
+            maxFs = Math.max(4.0, maxFs);
+            if (maxFs < 4.0 || cellSize < 7) continue;
+            gc.setFont(Font.font("Monospaced", FontWeight.BOLD, maxFs));
+            gc.setFill(colors.grid);
+            gc.setTextAlign(TextAlignment.CENTER);
+            gc.setTextBaseline(VPos.CENTER);
+            double mx = (x1 + x2) / 2.0;
+            double my = (y1 + y2) / 2.0;
+            if (ws == Side.TOP) {
+                my = originY + cellSize * 1.45 + maxFs * 0.35;
+                gc.fillText(text, mx, my);
+            } else if (ws == Side.BOTTOM) {
+                my = originY + fh * cellSize - cellSize * 1.45 - maxFs * 0.35;
+                gc.fillText(text, mx, my);
+            } else {
+                boolean left = ws == Side.LEFT;
+                double lx = originX + (left ? cellSize * 1.45 + maxFs * 0.35 : fw * cellSize - cellSize * 1.45 - maxFs * 0.35);
+                gc.save();
+                try {
+                    gc.translate(lx, my);
+                    gc.rotate(-90.0);
+                    gc.fillText(text, 0, 0);
+                } finally {
+                    gc.restore();
+                }
+            }
         }
     }
 

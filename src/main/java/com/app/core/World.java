@@ -417,6 +417,7 @@ public class World {
     public CircuitInstance registerCircuit(CircuitInstance inst) {
         if (inst == null || inst.def == null) return null;
         inst.def.invalidateGeometry();
+        inst.def.normalizeBuses();
         inst.rotation = ((inst.rotation % 4) + 4) % 4;
         inst.initGeometry();
         int fw = inst.getWidth();

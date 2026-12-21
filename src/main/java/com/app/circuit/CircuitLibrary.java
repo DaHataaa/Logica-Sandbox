@@ -58,6 +58,7 @@ public final class CircuitLibrary {
                             d.layerCount = Math.max(1, Math.min(d.getLayerCount(),
                                     Math.max(1, d.extraLayers.length + 1)));
                             d.invalidateGeometry();
+                            d.normalizeBuses();
                             out.add(d);
                         }
                     } catch (Exception e) {

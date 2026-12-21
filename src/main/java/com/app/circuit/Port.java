@@ -13,6 +13,10 @@ public class Port {
     public Side side = Side.LEFT;
     public int order = 0;
     public String label = "";
+    /** Общее имя шины (пусто — обычный одиночный порт). */
+    public String bus = "";
+    /** Номер бита в шине: 0 = LSB. */
+    public int bit = -1;
 
     public Port() {
     }
@@ -27,7 +31,14 @@ public class Port {
     }
 
     public Port copy() {
-        return new Port(x, y, kind, side, order, label);
+        Port p = new Port(x, y, kind, side, order, label);
+        p.bus = bus == null ? "" : bus;
+        p.bit = bit;
+        return p;
+    }
+
+    public boolean isBusPort() {
+        return bus != null && !bus.isEmpty() && bit >= 0;
     }
 
     public static Kind opposite(Kind k) {

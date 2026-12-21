@@ -1,6 +1,7 @@
 package com.app.ui;
 
 import com.app.audio.AudioManager;
+import com.app.circuit.CircuitBuses;
 import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitLibrary;
 import com.app.circuit.CircuitRenderer;
@@ -61,6 +62,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
@@ -84,14 +86,14 @@ public class CircuitLibraryDialog {
 
     private enum Mode { VIEW, EDIT }
 
-    private static final int PORT_LABEL_MAX = 4;
+    private static final int PORT_LABEL_MAX = 5;
     private static final int BLOCK_LABEL_MAX = 16;
     private static final int NAME_MAX = 32;
     private static final int DESCRIPTION_MAX = 300;
     private static final int UNDO_LIMIT = 60;
 
     // Размеры канвасов
-    private static final double PW = 360, PH = 192; // превью блока
+    private static final double PW = 480, PH = 280; // превью блока
     private static final double SW = 950, SH = 440; // схема
     private static final double LINK_RADIUS = 90;
     private static final int FIELD_WIDTH = 720;
@@ -161,6 +163,10 @@ public class CircuitLibraryDialog {
 
     // ===== Превью: геометрия и наведение =====
     private double pvCell = 1, pvOffX = 0, pvOffY = 0;
+    private double pvFitCell = 1, pvZoom = 1, pvPanX = 0, pvPanY = 0;
+    private CircuitDefinition pvCamDef = null;
+    private boolean pvPanning = false;
+    private double pvPanStartX = 0, pvPanStartY = 0, pvPanStartPanX = 0, pvPanStartPanY = 0;
     private int pvBW = 3, pvBH = 3;
     private int hoverPreviewPort = -1;
     private boolean hoverPreviewCenter = false;
@@ -262,7 +268,8 @@ public class CircuitLibraryDialog {
             for (int i = 0; i < ports.size(); i++) {
                 Port a = ports.get(i), b = o.ports.get(i);
                 if (a.x != b.x || a.y != b.y || a.kind != b.kind || a.side != b.side
-                        || a.order != b.order || !a.label.equals(b.label)) return false;
+                        || a.order != b.order || !a.label.equals(b.label)
+                        || !Objects.equals(a.bus, b.bus) || a.bit != b.bit) return false;
             }
             return true;
         }
@@ -469,18 +476,48 @@ public class CircuitLibraryDialog {
         previewCanvas.setOnMousePressed(this::onPreviewMousePressed);
         previewCanvas.setOnMouseDragged(this::onPreviewMouseDragged);
         previewCanvas.setOnMouseReleased(this::onPreviewMouseReleased);
+        previewCanvas.setOnScroll(this::onPreviewScroll);
 
         StackPane previewCard = new StackPane(previewCanvas);
         previewCard.setStyle(UiKit.cardStyle(colors));
         previewCard.setPadding(new Insets(6));
-        previewCard.setMinSize(372, 204);
-        previewCard.setPrefSize(372, 204);
-        previewCard.setMaxSize(372, 204);
+        previewCard.setMinSize(PW + 12, PH + 12);
+        previewCard.setPrefSize(PW + 12, PH + 12);
+        previewCard.setMaxSize(PW + 12, PH + 12);
 
-        VBox previewCol = new VBox(previewCard);
-        previewCol.setMinWidth(372);
-        previewCol.setPrefWidth(372);
-        previewCol.setMaxWidth(372);
+        Button pvFitBtn = UiKit.smallButton("FIT", colors, UiKit.ButtonKind.SECONDARY);
+        pvFitBtn.setTooltip(new Tooltip("Reset preview zoom and pan"));
+        pvFitBtn.setOnAction(e -> {
+            resetPreviewView();
+            CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
+            if (def != null) {
+                layoutPreview(def);
+                redrawPreview();
+                redrawOverlay();
+            }
+        });
+        Button pvBitsBtn = UiKit.smallButton("BITS", colors, UiKit.ButtonKind.SECONDARY);
+        pvBitsBtn.setTooltip(new Tooltip("Expand/collapse bus bit numbers"));
+        pvBitsBtn.setOnAction(e -> {
+            CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
+            if (def == null) return;
+            def.busNumbersExpanded = !def.busNumbersExpanded;
+            closeInlineEditor(true);
+            redrawPreview();
+            redrawOverlay();
+        });
+        HBox pvTools = new HBox(4, pvBitsBtn, pvFitBtn);
+        pvTools.setAlignment(Pos.TOP_RIGHT);
+        StackPane.setAlignment(pvTools, Pos.TOP_RIGHT);
+        StackPane.setMargin(pvTools, new Insets(6, 6, 0, 0));
+        previewCard.getChildren().add(pvTools);
+
+        Label pvHint = UiKit.label("Wheel - zoom   ·   RMB drag - pan",
+                Color.web(colors.getGrid(), 0.52), 10.5, false);
+        VBox previewCol = new VBox(4, previewCard, pvHint);
+        previewCol.setMinWidth(PW + 12);
+        previewCol.setPrefWidth(PW + 12);
+        previewCol.setMaxWidth(PW + 12);
 
         // ===== Правая колонка верхнего ряда =====
         viewTopSide = buildViewTopSide();
@@ -1420,6 +1457,9 @@ public class CircuitLibraryDialog {
 
     private void refreshLiveDef() {
         if (liveDef == null) return;
+        if (baseBlocks != null && snapW > 0 && snapH > 0) {
+            CircuitBuses.apply(editPorts, baseBlocks, snapW, snapH);
+        }
         liveDef.name = nameField == null || nameField.getText() == null ? "" : nameField.getText();
         liveDef.description = descriptionArea == null || descriptionArea.getText() == null ? "" : descriptionArea.getText();
         liveDef.label = editLabel == null ? "" : editLabel;
@@ -1464,6 +1504,8 @@ public class CircuitLibraryDialog {
         for (Port p : editPorts) {
             p.label = p.label == null ? "" : p.label.trim();
             if (p.label.length() > PORT_LABEL_MAX) p.label = p.label.substring(0, PORT_LABEL_MAX);
+            p.bus = p.bus == null ? "" : p.bus.trim();
+            if (p.bus.length() > PORT_LABEL_MAX) p.bus = p.bus.substring(0, PORT_LABEL_MAX);
         }
 
         String description = descriptionArea == null || descriptionArea.getText() == null ? "" : descriptionArea.getText().trim();
@@ -2123,6 +2165,7 @@ public class CircuitLibraryDialog {
 
     private String portDisplayName(Port p) {
         if (p == null) return "";
+        if (p.isBusPort()) return "\"" + p.bus + "[" + p.bit + "]\"";
         String l = p.label == null ? "" : p.label.trim();
         if (!l.isEmpty()) return "\"" + l + "\"";
         int idx = editPorts.indexOf(p);
@@ -2145,12 +2188,54 @@ public class CircuitLibraryDialog {
     private void layoutPreview(CircuitDefinition def) {
         pvBW = Math.max(1, def.getBlockWidth());
         pvBH = Math.max(1, def.getBlockHeight());
-        double cell = Math.min((PW - 16.0) / pvBW, (PH - 16.0) / pvBH);
-        if (cell > 52) cell = 52;
-        if (cell < 0.8) cell = 0.8;
-        pvCell = cell;
-        pvOffX = (PW - pvBW * cell) / 2.0;
-        pvOffY = (PH - pvBH * cell) / 2.0;
+        double fit = Math.min((PW - 16.0) / pvBW, (PH - 16.0) / pvBH);
+        if (fit > 52) fit = 52;
+        if (fit < 0.8) fit = 0.8;
+        pvFitCell = fit;
+        pvCell = fit * pvZoom;
+        double maxPanX = Math.max(PW / 2.0, pvBW * pvCell / 2.0 + 24.0);
+        double maxPanY = Math.max(PH / 2.0, pvBH * pvCell / 2.0 + 24.0);
+        if (pvPanX > maxPanX) pvPanX = maxPanX;
+        if (pvPanX < -maxPanX) pvPanX = -maxPanX;
+        if (pvPanY > maxPanY) pvPanY = maxPanY;
+        if (pvPanY < -maxPanY) pvPanY = -maxPanY;
+        pvOffX = PW / 2.0 + pvPanX - pvBW * pvCell / 2.0;
+        pvOffY = PH / 2.0 + pvPanY - pvBH * pvCell / 2.0;
+    }
+
+    private void resetPreviewView() {
+        pvZoom = 1.0;
+        pvPanX = 0.0;
+        pvPanY = 0.0;
+    }
+
+    private void zoomPreviewAt(double x, double y, double factor, CircuitDefinition def) {
+        if (def == null) return;
+        layoutPreview(def);
+        double oldCell = pvCell;
+        double worldX = (x - pvOffX) / Math.max(0.0001, oldCell);
+        double worldY = (y - pvOffY) / Math.max(0.0001, oldCell);
+        double nz = Math.max(0.5, Math.min(12.0, pvZoom * factor));
+        if (Math.abs(nz - pvZoom) < 1e-6) return;
+        closeInlineEditor(true);
+        pvZoom = nz;
+        layoutPreview(def);
+        double wantOffX = x - worldX * pvCell;
+        double wantOffY = y - worldY * pvCell;
+        pvPanX += wantOffX - pvOffX;
+        pvPanY += wantOffY - pvOffY;
+        layoutPreview(def);
+        redrawPreview();
+        redrawOverlay();
+    }
+
+    private void onPreviewScroll(ScrollEvent e) {
+        CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
+        if (def == null || e.getDeltaY() == 0) return;
+        layoutPreview(def);
+        double factor = e.getDeltaY() > 0 ? 1.12 : 1.0 / 1.12;
+        zoomPreviewAt(e.getX(), e.getY(), factor, def);
+        e.consume();
     }
 
     private void redrawPreview() {
@@ -2177,6 +2262,10 @@ public class CircuitLibraryDialog {
             return;
         }
 
+        if (pvCamDef != def) {
+            pvCamDef = def;
+            resetPreviewView();
+        }
         layoutPreview(def);
         CircuitRenderer.render(gc, def, 0, pvOffX, pvOffY, pvCell, null, null, 0, false);
 
@@ -2336,6 +2425,26 @@ public class CircuitLibraryDialog {
     }
 
     private void onPreviewMousePressed(MouseEvent e) {
+        CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
+        if (def != null && (e.getButton() == MouseButton.SECONDARY
+                || (mode != Mode.EDIT && e.getButton() == MouseButton.PRIMARY))) {
+            if (e.getClickCount() >= 2 && e.getButton() == MouseButton.PRIMARY && mode != Mode.EDIT) {
+                resetPreviewView();
+                layoutPreview(def);
+                redrawPreview();
+                return;
+            }
+            layoutPreview(def);
+            pvPanning = true;
+            pvPanStartX = e.getX();
+            pvPanStartY = e.getY();
+            pvPanStartPanX = pvPanX;
+            pvPanStartPanY = pvPanY;
+            previewCanvas.setCursor(Cursor.CLOSED_HAND);
+            previewCanvas.requestFocus();
+            e.consume();
+            return;
+        }
         if (mode != Mode.EDIT) return;
         if (e.getButton() != MouseButton.PRIMARY) return;
         previewCanvas.requestFocus();
@@ -2362,6 +2471,17 @@ public class CircuitLibraryDialog {
     }
 
     private void onPreviewMouseDragged(MouseEvent e) {
+        if (pvPanning) {
+            CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
+            if (def == null) return;
+            pvPanX = pvPanStartPanX + (e.getX() - pvPanStartX);
+            pvPanY = pvPanStartPanY + (e.getY() - pvPanStartY);
+            layoutPreview(def);
+            redrawPreview();
+            redrawOverlay();
+            e.consume();
+            return;
+        }
         if (mode != Mode.EDIT) return;
         if (pvPressPort < 0 && !draggingPort) return;
         double x = e.getX(), y = e.getY();
@@ -2437,6 +2557,12 @@ public class CircuitLibraryDialog {
     }
 
     private void onPreviewMouseReleased(MouseEvent e) {
+        if (pvPanning) {
+            pvPanning = false;
+            previewCanvas.setCursor(Cursor.DEFAULT);
+            e.consume();
+            return;
+        }
         if (mode != Mode.EDIT) return;
         if (e.getButton() != MouseButton.PRIMARY) return;
 
@@ -2498,7 +2624,8 @@ public class CircuitLibraryDialog {
         for (int i = 0; i < a.size(); i++) {
             Port x = a.get(i), y = b.get(i);
             if (x.x != y.x || x.y != y.y || x.kind != y.kind || x.side != y.side
-                    || x.order != y.order || !x.label.equals(y.label)) return false;
+                    || x.order != y.order || !x.label.equals(y.label)
+                    || !Objects.equals(x.bus, y.bus) || x.bit != y.bit) return false;
         }
         return true;
     }
@@ -2536,7 +2663,8 @@ public class CircuitLibraryDialog {
         inlinePortIndex = pi;
         inlineOldState = captureState();
         Port p = editPorts.get(pi);
-        TextField f = makeInlineField(p.label == null ? "" : p.label, PORT_LABEL_MAX, 18);
+        String initial = p.isBusPort() ? p.bus : (p.label == null ? "" : p.label);
+        TextField f = makeInlineField(initial, PORT_LABEL_MAX, 18);
         double cx = pvOffX + (liveDef.portBlockX(p) + 0.5) * pvCell;
         double cy = pvOffY + (liveDef.portBlockY(p) + 0.5) * pvCell;
         Point2D rootPt = overlayPane.sceneToLocal(previewCanvas.localToScene(cx, cy));
@@ -2609,12 +2737,24 @@ public class CircuitLibraryDialog {
             if (isPort) {
                 if (pi >= 0 && pi < editPorts.size()) {
                     Port p = editPorts.get(pi);
-                    String oldLabel = p.label == null ? "" : p.label;
-                    if (!text.equals(oldLabel)) {
-                        p.label = text;
-                        pushUndo(old);
-                        changed = true;
-                        setStatus("Port label updated.", false);
+                    if (p.isBusPort()) {
+                        String oldBus = p.bus == null ? "" : p.bus;
+                        if (!text.equals(oldBus)) {
+                            for (Port q : editPorts) {
+                                if (q.isBusPort() && oldBus.equals(q.bus)) q.bus = text;
+                            }
+                            pushUndo(old);
+                            changed = true;
+                            setStatus("Bus name updated.", false);
+                        }
+                    } else {
+                        String oldLabel = p.label == null ? "" : p.label;
+                        if (!text.equals(oldLabel)) {
+                            p.label = text;
+                            pushUndo(old);
+                            changed = true;
+                            setStatus("Port label updated.", false);
+                        }
                     }
                 }
             } else if (mode == Mode.EDIT) {

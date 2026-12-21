@@ -24,6 +24,8 @@ public class CircuitDefinition {
     /** Дополнительные слои 2..N (индекс 0 = слой 2, ...). */
     public String[][][] extraLayers = new String[0][][];
     public List<Port> ports = new ArrayList<>();
+    /** Показывать номера битов на шинах вместо общей подписи [MSB:LSB]. */
+    public boolean busNumbersExpanded = false;
 
     private transient int cachedW = -1;
     private transient int cachedH = -1;
@@ -34,6 +36,12 @@ public class CircuitDefinition {
     public void invalidateGeometry() {
         cachedW = -1;
         cachedH = -1;
+    }
+
+    /** Пересчитывает шины по геометрии портов (сохраняет уже заданные имена шин). */
+    public void normalizeBuses() {
+        if (ports == null || blocks == null || width <= 0 || height <= 0) return;
+        CircuitBuses.apply(ports, getLayerBlocks(0), width, height);
     }
 
     public List<Port> portsOnSide(Side side) {
@@ -204,6 +212,7 @@ public class CircuitDefinition {
         if (ports != null) {
             for (Port p : ports) if (p != null) d.ports.add(p.copy());
         }
+        d.busNumbersExpanded = busNumbersExpanded;
         d.invalidateGeometry();
         return d;
     }

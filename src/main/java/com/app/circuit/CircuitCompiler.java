@@ -39,6 +39,7 @@ public final class CircuitCompiler {
         int n = layerSize * layers;
         int[] types = new int[n];
         int[] dirs = new int[n];
+        boolean[] initSignal = new boolean[n];
 
         for (int l = 0; l < layers; l++) {
             String[][] lb = def.getLayerBlocks(l);
@@ -51,6 +52,7 @@ public final class CircuitCompiler {
                     int idx = base + y * w + x;
                     types[idx] = code & 15;
                     dirs[idx] = (code >> 4) & 3;
+                    initSignal[idx] = (code & 256) != 0;
                 }
             }
         }
@@ -204,7 +206,9 @@ public final class CircuitCompiler {
             }
         }
 
-        // Топологическая сортировка и проверка циклов.
+        // Топологическая сортировка. Цикл сам по себе не приговор:
+        // схема может быть логически комбинационной, если петля замаскирована
+        // (например AND с нулём на входе). Такие схемы проверим итерационно.
         int nonEmpty = 0;
         for (int i = 0; i < n; i++) if (types[i] != World.TYPE_EMPTY) nonEmpty++;
         int[] indeg = new int[n];
@@ -214,8 +218,7 @@ public final class CircuitCompiler {
         for (int c = 0; c < n; c++) {
             if (types[c] == World.TYPE_EMPTY) continue;
             for (int s : deps[c]) {
-                if (types[s] == World.TYPE_EMPTY) continue;
-                if (s == c) return error("Loop detected");
+                if (types[s] == World.TYPE_EMPTY || s == c) continue;
                 outs[s].add(c);
                 indeg[c]++;
             }
@@ -234,9 +237,7 @@ public final class CircuitCompiler {
                 if (--indeg[v] == 0) queue[qTail++] = v;
             }
         }
-        if (topoCount != nonEmpty) {
-            return error("Loop detected");
-        }
+        boolean cyclic = topoCount != nonEmpty;
 
         int rows = 1 << inCount;
         int portWords = (portCount + 63) / 64;
@@ -253,11 +254,13 @@ public final class CircuitCompiler {
 
         long[] sig = new long[n];
         long[] inBits = new long[inCount];
+        long[] scratch = cyclic ? new long[n] : null;
+        long[] firstFixed = cyclic ? new long[n] : null;
+        int maxIter = Math.max(1024, Math.max(1, nonEmpty) * 8);
         try {
             for (int baseRow = 0; baseRow < rows; baseRow += 64) {
                 int chunk = Math.min(64, rows - baseRow);
                 long valid = chunk == 64 ? -1L : ((1L << chunk) - 1L);
-                Arrays.fill(sig, 0L);
                 for (int j = 0; j < inCount; j++) {
                     long bits = 0L;
                     for (int r = 0; r < chunk; r++) {
@@ -265,51 +268,38 @@ public final class CircuitCompiler {
                     }
                     inBits[j] = bits;
                 }
-                for (int ti = 0; ti < topoCount; ti++) {
-                    int idx = topo[ti];
-                    int type = types[idx];
-                    if (type == World.TYPE_POWER) {
-                        sig[idx] = -1L;
-                        continue;
+                if (!cyclic) {
+                    Arrays.fill(sig, 0L);
+                    for (int ti = 0; ti < topoCount; ti++) {
+                        int idx = topo[ti];
+                        sig[idx] = evalCell(idx, types[idx], deps, extDeps, sig, inBits);
                     }
-                    ArrayList<Integer> ds = deps[idx];
-                    ArrayList<Integer> es = extDeps[idx];
-                    switch (type) {
-                        case World.TYPE_NOT: {
-                            long any = 0L;
-                            for (int k = 0, sz = ds.size(); k < sz; k++) any |= sig[ds.get(k)];
-                            for (int k = 0, sz = es.size(); k < sz; k++) any |= inBits[es.get(k)];
-                            sig[idx] = ~any;
-                            break;
-                        }
-                        case World.TYPE_XOR: {
-                            long x = 0L;
-                            for (int k = 0, sz = ds.size(); k < sz; k++) x ^= sig[ds.get(k)];
-                            for (int k = 0, sz = es.size(); k < sz; k++) x ^= inBits[es.get(k)];
-                            sig[idx] = x;
-                            break;
-                        }
-                        case World.TYPE_AND: {
-                            long ge1 = 0L, ge2 = 0L;
-                            for (int k = 0, sz = ds.size(); k < sz; k++) {
-                                long v = sig[ds.get(k)];
-                                ge2 |= ge1 & v;
-                                ge1 |= v;
-                            }
-                            for (int k = 0, sz = es.size(); k < sz; k++) {
-                                long v = inBits[es.get(k)];
-                                ge2 |= ge1 & v;
-                                ge1 |= v;
-                            }
-                            sig[idx] = ge2;
-                            break;
-                        }
-                        default: {
-                            long any = 0L;
-                            for (int k = 0, sz = ds.size(); k < sz; k++) any |= sig[ds.get(k)];
-                            for (int k = 0, sz = es.size(); k < sz; k++) any |= inBits[es.get(k)];
-                            sig[idx] = any;
-                            break;
+                } else {
+                    // Первый запуск: начальное состояние из токенов схемы.
+                    for (int i = 0; i < n; i++) {
+                        if (types[i] == World.TYPE_EMPTY) sig[i] = 0L;
+                        else if (types[i] == World.TYPE_POWER || initSignal[i]) sig[i] = -1L;
+                        else sig[i] = 0L;
+                    }
+                    if (!iterateToFixedPoint(sig, scratch, valid, maxIter, n, types, deps, extDeps, inBits)) {
+                        return error("Loop detected: oscillation");
+                    }
+                    System.arraycopy(sig, 0, firstFixed, 0, n);
+
+                    // Второй запуск из противоположного состояния: проверяем,
+                    // что петля не хранит состояние (как SR-защёлка).
+                    for (int i = 0; i < n; i++) {
+                        if (types[i] == World.TYPE_EMPTY) sig[i] = 0L;
+                        else if (types[i] == World.TYPE_POWER) sig[i] = -1L;
+                        else sig[i] = initSignal[i] ? 0L : -1L;
+                    }
+                    if (!iterateToFixedPoint(sig, scratch, valid, maxIter, n, types, deps, extDeps, inBits)) {
+                        return error("Loop detected: oscillation");
+                    }
+                    for (int i = 0; i < n; i++) {
+                        if (types[i] == World.TYPE_EMPTY) continue;
+                        if (((sig[i] ^ firstFixed[i]) & valid) != 0L) {
+                            return error("Loop detected: stateful feedback");
                         }
                     }
                 }
@@ -329,6 +319,76 @@ public final class CircuitCompiler {
             return error("Not enough memory for truth table");
         }
         return new Result(new CircuitFastTable(def, inCount, portCount, portWords, rows, table), null);
+    }
+
+    private static boolean iterateToFixedPoint(long[] cur, long[] nxt, long valid, int maxIter,
+                                               int n, int[] types,
+                                               ArrayList<Integer>[] deps, ArrayList<Integer>[] extDeps,
+                                               long[] inBits) {
+        for (int iter = 0; iter < maxIter; iter++) {
+            for (int i = 0; i < n; i++) {
+                int t = types[i];
+                if (t == World.TYPE_EMPTY) {
+                    nxt[i] = 0L;
+                } else {
+                    nxt[i] = evalCell(i, t, deps, extDeps, cur, inBits);
+                }
+            }
+            boolean same = true;
+            for (int i = 0; i < n; i++) {
+                if (types[i] == World.TYPE_EMPTY) continue;
+                if (((cur[i] ^ nxt[i]) & valid) != 0L) {
+                    same = false;
+                    break;
+                }
+            }
+            System.arraycopy(nxt, 0, cur, 0, n);
+            if (same) return true;
+        }
+        return false;
+    }
+
+    private static long evalCell(int idx, int type,
+                                 ArrayList<Integer>[] deps, ArrayList<Integer>[] extDeps,
+                                 long[] sig, long[] inBits) {
+        if (type == World.TYPE_EMPTY) return 0L;
+        if (type == World.TYPE_POWER) return -1L;
+        ArrayList<Integer> ds = deps[idx];
+        ArrayList<Integer> es = extDeps[idx];
+        switch (type) {
+            case World.TYPE_NOT: {
+                long any = 0L;
+                for (int k = 0, sz = ds.size(); k < sz; k++) any |= sig[ds.get(k)];
+                for (int k = 0, sz = es.size(); k < sz; k++) any |= inBits[es.get(k)];
+                return ~any;
+            }
+            case World.TYPE_XOR: {
+                long x = 0L;
+                for (int k = 0, sz = ds.size(); k < sz; k++) x ^= sig[ds.get(k)];
+                for (int k = 0, sz = es.size(); k < sz; k++) x ^= inBits[es.get(k)];
+                return x;
+            }
+            case World.TYPE_AND: {
+                long ge1 = 0L, ge2 = 0L;
+                for (int k = 0, sz = ds.size(); k < sz; k++) {
+                    long v = sig[ds.get(k)];
+                    ge2 |= ge1 & v;
+                    ge1 |= v;
+                }
+                for (int k = 0, sz = es.size(); k < sz; k++) {
+                    long v = inBits[es.get(k)];
+                    ge2 |= ge1 & v;
+                    ge1 |= v;
+                }
+                return ge2;
+            }
+            default: {
+                long any = 0L;
+                for (int k = 0, sz = ds.size(); k < sz; k++) any |= sig[ds.get(k)];
+                for (int k = 0, sz = es.size(); k < sz; k++) any |= inBits[es.get(k)];
+                return any;
+            }
+        }
     }
 
     private static Result error(String msg) {
