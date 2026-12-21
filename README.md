@@ -37,7 +37,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.2.0.zip`.
+2. Распакуй `Logica-Sandbox-2.2.1.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -57,7 +57,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.2.0.jar
+# → target/Logica-Sandbox-2.2.1.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -325,7 +325,9 @@ Logica-Sandbox/
 
 ## Content Library
 
-В приложении есть менеджер загрузок: кнопка **CONTENT LIBRARY** в главном меню, **GET MORE CIRCUITS** в библиотеке схем и **GET MORE PACKS** на экране текстурпаков. Каталог карт, схем и текстурпаков живёт в отдельном репозитории [DaHataaa/Logica-Sandbox-Content](https://github.com/DaHataaa/Logica-Sandbox-Content): приложение читает `index.json`, проверяет SHA-256, сохраняет карты в `data/maps/`, схемы в `data/circuits/`, паки в `data/texturepacks/` и не перезаписывает пользовательские файлы без подтверждения. Без сети используется кэш `data/content-cache/index.json`.
+В приложении есть менеджер загрузок: кнопка **CONTENT LIBRARY** в главном меню открывает раздел карт, **GET MORE CIRCUITS** в библиотеке схем — раздел схем, **GET MORE PACKS** на экране текстурпаков — раздел паков (а также **CONTENT LIBRARY** в настройках). Каталог карт, схем и текстурпаков живёт в отдельном репозитории [DaHataaa/Logica-Sandbox-Content](https://github.com/DaHataaa/Logica-Sandbox-Content): приложение читает `index.json`, проверяет SHA-256, сохраняет карты в `data/maps/`, схемы в `data/circuits/`, паки в `data/texturepacks/` и не перезаписывает пользовательские файлы без подтверждения. Без сети используется кэш `data/content-cache/index.json`.
+
+У каждой карты, схемы и текстурпака есть превью: карточки и панель деталей показывают миниатюру микросхемы или схемы, а для текстурпака — все 10 спрайтов в его цветах и полную палитру. Превью кэшируются в `data/content-cache/previews/`.
 
 ---
 
@@ -335,7 +337,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.2.0.jar
+# → target/Logica-Sandbox-2.2.1.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -378,14 +380,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.2.0.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.2.1.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.2.0 `
+  --app-version 2.2.1 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.2.0.jar `
+  --main-jar Logica-Sandbox-2.2.1.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

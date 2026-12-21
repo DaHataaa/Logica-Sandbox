@@ -6,6 +6,7 @@ import com.app.audio.AudioManager;
 import com.app.graphics.ColorConfig;
 import com.app.graphics.MenuBackgroundRenderer;
 import com.app.graphics.SpriteManager;
+import com.app.ui.ContentManagerDialog;
 import com.app.ui.UiKit;
 import com.app.ui.UpdateDialog;
 import com.app.update.UpdateInfo;
@@ -97,8 +98,12 @@ public class SettingsState implements State {
 
         Button backBtn = UiKit.button("← BACK", colors, UiKit.ButtonKind.SECONDARY);
         backBtn.setOnAction(e -> backToMenu());
+        Button contentBtn = UiKit.smallButton("CONTENT LIBRARY", colors, UiKit.ButtonKind.SECONDARY);
+        contentBtn.setOnAction(e -> openContentLibrary());
+        HBox bottomRow = new HBox(10, backBtn, contentBtn);
+        bottomRow.setAlignment(Pos.CENTER);
 
-        VBox centerPanel = new VBox(14, header, scrollPane, backBtn);
+        VBox centerPanel = new VBox(14, header, scrollPane, bottomRow);
         centerPanel.setAlignment(Pos.TOP_CENTER);
         centerPanel.setPadding(new Insets(22, 24, 20, 24));
         centerPanel.setMaxWidth(820);
@@ -705,6 +710,18 @@ public class SettingsState implements State {
         config.save();
         AudioManager.getInstance().refreshVolumes();
         nextState = new MenuState();
+    }
+
+    private void openContentLibrary() {
+        javafx.stage.Window owner = root.getScene() == null ? null : root.getScene().getWindow();
+        ContentManagerDialog.Result res = ContentManagerDialog.show(owner, ContentManagerDialog.Filter.MAPS);
+        if (res == null) return;
+        if (res.texturepackChanged) {
+            if (owner != null && owner.getScene() != null) {
+                com.app.StyleManager.refresh(owner.getScene());
+            }
+            nextState = new SettingsState();
+        }
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.app.Config;
 import com.app.content.ContentCatalog;
 import com.app.content.ContentInstaller;
 import com.app.content.ContentItem;
+import com.app.content.ContentPreviewLoader;
 import com.app.content.ContentService;
 import com.app.content.ContentState;
 import com.app.graphics.ColorConfig;
@@ -20,6 +21,8 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
+import javafx.scene.image.Image;
+import javafx.scene.image.PixelReader;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseButton;
 import javafx.scene.layout.BorderPane;
@@ -114,6 +117,7 @@ public final class ContentManagerDialog {
     private ScrollPane cardsScroll;
     private VBox stateBox;
     private VBox detailBox;
+    private VBox detailFooter;
     private ScrollPane detailScroll;
 
     private ProgressBar detailBar;
@@ -123,6 +127,8 @@ public final class ContentManagerDialog {
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
             .withZone(ZoneId.systemDefault());
+    private static final double CARD_W = 342, CARD_BAND_H = 139;
+    private static final double DETAIL_W = 318, DETAIL_BAND_H = 129;
 
     private ContentManagerDialog(Window owner, Filter initial) {
         this.owner = owner;
@@ -246,6 +252,7 @@ public final class ContentManagerDialog {
         refreshBtn.setMaxWidth(Double.MAX_VALUE);
         refreshBtn.setOnAction(e -> {
             setNotice("", false);
+            ContentPreviewLoader.clearFailures();
             service.refresh(r -> Platform.runLater(this::onCatalogChanged));
             refreshChrome();
         });
@@ -388,7 +395,7 @@ public final class ContentManagerDialog {
         main.setCenter(cardsScroll);
 
         detailBox = new VBox(11);
-        detailBox.setPadding(new Insets(16, 18, 16, 18));
+        detailBox.setPadding(new Insets(16, 18, 12, 18));
         detailBox.setFillWidth(true);
         detailBox.setStyle(bgStyle());
         detailScroll = UiKit.scroll(colors);
@@ -396,12 +403,22 @@ public final class ContentManagerDialog {
         detailScroll.setFitToWidth(true);
         detailScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         detailScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
-        detailScroll.setPrefWidth(372);
-        detailScroll.setMinWidth(372);
-        detailScroll.setMaxWidth(372);
         detailScroll.setStyle("-fx-background: " + UiKit.toHex(bg) + "; -fx-background-color: " + UiKit.toHex(bg)
-                + "; -fx-border-color: " + UiKit.rgba(grid, 0.2) + "; -fx-border-width: 0 0 0 1.5; -fx-padding: 0;");
-        main.setRight(detailScroll);
+                + "; -fx-border-color: transparent; -fx-padding: 0;");
+        VBox.setVgrow(detailScroll, Priority.ALWAYS);
+
+        detailFooter = new VBox(8);
+        detailFooter.setPadding(new Insets(10, 18, 14, 18));
+        detailFooter.setStyle("-fx-background-color: " + UiKit.toHex(bg) + ";"
+                + "-fx-border-color: " + UiKit.rgba(grid, 0.16) + "; -fx-border-width: 1 0 0 0;");
+
+        VBox detailPane = new VBox(detailScroll, detailFooter);
+        detailPane.setPrefWidth(372);
+        detailPane.setMinWidth(372);
+        detailPane.setMaxWidth(372);
+        detailPane.setStyle(bgStyle() + "-fx-border-color: " + UiKit.rgba(grid, 0.2)
+                + "; -fx-border-width: 0 0 0 1.5;");
+        main.setRight(detailPane);
         return main;
     }
 
@@ -592,6 +609,7 @@ public final class ContentManagerDialog {
                 s.setTextAlignment(TextAlignment.CENTER);
                 Button retry = UiKit.button("RETRY", colors, UiKit.ButtonKind.PRIMARY);
                 retry.setOnAction(e -> {
+                    ContentPreviewLoader.clearFailures();
                     service.refresh(r -> Platform.runLater(this::onCatalogChanged));
                     refreshAll();
                 });
@@ -655,11 +673,11 @@ public final class ContentManagerDialog {
         boolean busy = item.key().equals(busyKey);
 
         VBox card = new VBox(0);
-        card.setPrefWidth(342);
-        card.setMinWidth(342);
-        card.setMaxWidth(342);
+        card.setPrefWidth(CARD_W);
+        card.setMinWidth(CARD_W);
+        card.setMaxWidth(CARD_W);
 
-        Canvas band = buildBand(item, 342, 62);
+        Canvas band = buildBand(item, CARD_W, CARD_BAND_H);
         VBox body = new VBox(6);
         body.setPadding(new Insets(10, 12, 10, 12));
 
@@ -834,8 +852,48 @@ public final class ContentManagerDialog {
 
     private Canvas buildBand(ContentItem item, double w, double h) {
         Canvas c = new Canvas(w, h);
-        drawBand(c.getGraphicsContext2D(), item, w, h);
+        Image cached = ContentPreviewLoader.getPreview(item);
+        if (cached != null) {
+            drawPreviewImage(c.getGraphicsContext2D(), cached, w, h);
+        } else {
+            drawBand(c.getGraphicsContext2D(), item, w, h);
+            if (item.preview != null && !item.preview.isEmpty()) {
+                ContentPreviewLoader.requestPreview(item, loaded -> {
+                    if (closed) return;
+                    drawPreviewImage(c.getGraphicsContext2D(), loaded, w, h);
+                });
+            }
+        }
         return c;
+    }
+
+    private void drawPreviewImage(GraphicsContext gc, Image img, double w, double h) {
+        gc.clearRect(0, 0, w, h);
+        gc.save();
+        try {
+            roundRectPath(gc, 0, 0, w, h, 10);
+            gc.clip();
+            gc.drawImage(img, 0, 0, w, h);
+        } finally {
+            gc.restore();
+        }
+        gc.setStroke(UiKitColor(grid, 0.18));
+        gc.setLineWidth(1.5);
+        gc.strokeRoundRect(0.75, 0.75, w - 1.5, h - 1.5, 10, 10);
+    }
+
+    private static void roundRectPath(GraphicsContext gc, double x, double y, double w, double h, double r) {
+        gc.beginPath();
+        gc.moveTo(x + r, y);
+        gc.lineTo(x + w - r, y);
+        gc.arcTo(x + w, y, x + w, y + r, r);
+        gc.lineTo(x + w, y + h - r);
+        gc.arcTo(x + w, y + h, x + w - r, y + h, r);
+        gc.lineTo(x + r, y + h);
+        gc.arcTo(x, y + h, x, y + h - r, r);
+        gc.lineTo(x, y + r);
+        gc.arcTo(x, y, x + r, y, r);
+        gc.closePath();
     }
 
     private void drawBand(GraphicsContext gc, ContentItem item, double w, double h) {
@@ -858,7 +916,7 @@ public final class ContentManagerDialog {
             for (double x = step; x < w; x += step) gc.strokeLine(x, 0, x, h);
             for (double y = step; y < h; y += step) gc.strokeLine(0, y, w, y);
             // sample blocks
-            double size = Math.min(18, h * 0.30);
+            double size = Math.min(26, h * 0.26);
             double cy = h / 2.0;
             double startX = Math.max(16, w * 0.16);
             double gap = size * 1.55;
@@ -912,7 +970,7 @@ public final class ContentManagerDialog {
         gc.fillRect(0, h - 3, w, 3);
         // Название крупно в полосе превью
         String bandLabel = bandText(item);
-        double fs = Math.max(10, Math.min(h * 0.44, (w - 34) / (0.62 * Math.max(1, bandLabel.length()))));
+        double fs = Math.max(10, Math.min(44, Math.min(h * 0.36, (w - 34) / (0.62 * Math.max(1, bandLabel.length())))));
         gc.setFont(Font.font("Monospaced", FontWeight.BOLD, fs));
         gc.setFill(grid);
         gc.setTextAlign(TextAlignment.LEFT);
@@ -961,9 +1019,12 @@ public final class ContentManagerDialog {
     private void refreshDetail() {
         if (detailBox == null) return;
         detailBox.getChildren().clear();
+        detailFooter.getChildren().clear();
         detailBar = null;
         detailStatus = null;
         if (selected == null) {
+            detailFooter.setVisible(false);
+            detailFooter.setManaged(false);
             Label cap = detailCaption("DETAILS");
             Label t = UiKit.label("Select an item", Color.web(colors.getGrid(), 0.6), 14, true);
             Label s = UiKit.label("Pick a map, circuit or texture pack on the left to read its description and download it.",
@@ -973,13 +1034,15 @@ public final class ContentManagerDialog {
             detailBox.getChildren().addAll(cap, t, s);
             return;
         }
+        detailFooter.setVisible(true);
+        detailFooter.setManaged(true);
         ContentItem item = selected;
         ContentState.Status st = state.status(item);
         Color accent = accentFor(item.kind);
         boolean busy = item.key().equals(busyKey);
 
         detailBox.getChildren().add(detailCaption("DETAILS"));
-        Canvas prev = buildBand(item, 318, 112);
+        Canvas prev = buildBand(item, DETAIL_W, DETAIL_BAND_H);
         detailBox.getChildren().add(prev);
 
         Label title = UiKit.label(item.displayTitle(), grid, 20, true);
@@ -1020,17 +1083,26 @@ public final class ContentManagerDialog {
             detailBox.getChildren().add(tags);
         }
 
-        detailBox.getChildren().add(buildStats(item));
+        if (item.kind == ContentItem.Kind.TEXTUREPACK) {
+            detailBox.getChildren().add(detailCaption("SPRITES"));
+            detailBox.getChildren().add(buildSpritesGrid(item));
+            detailBox.getChildren().add(detailCaption("PALETTE"));
+            detailBox.getChildren().add(buildStats(item));
+        } else {
+            detailBox.getChildren().add(buildStats(item));
+        }
 
         Label fileInfo = UiKit.label(fileInfoText(item, st), Color.web(colors.getGrid(), 0.52), 10.5, false);
         fileInfo.setWrapText(true);
         fileInfo.setMaxWidth(318);
         detailBox.getChildren().add(fileInfo);
 
-        Region spacer = new Region();
-        VBox.setVgrow(spacer, Priority.SOMETIMES);
-        detailBox.getChildren().add(spacer);
+        buildDetailFooter(item, st, busy);
+        detailScroll.setVvalue(0);
+    }
 
+    private void buildDetailFooter(ContentItem item, ContentState.Status st, boolean busy) {
+        detailFooter.getChildren().clear();
         if (busy) {
             detailStatus = UiKit.label(busyMessage == null || busyMessage.isEmpty() ? "Working..." : busyMessage,
                     Color.web(colors.getGrid(), 0.68), 10.5, true);
@@ -1044,12 +1116,10 @@ public final class ContentManagerDialog {
             Button waitBtn = UiKit.button("WORKING...", colors, UiKit.ButtonKind.PRIMARY);
             waitBtn.setMaxWidth(Double.MAX_VALUE);
             waitBtn.setDisable(true);
-            detailBox.getChildren().addAll(detailBar, detailStatus, waitBtn);
+            detailFooter.getChildren().addAll(detailBar, detailStatus, waitBtn);
         } else {
-            Button action = buildDetailAction(item, st);
-            detailBox.getChildren().add(action);
+            detailFooter.getChildren().add(buildDetailAction(item, st));
         }
-        detailScroll.setVvalue(0);
     }
 
     private Label detailCaption(String text) {
@@ -1159,27 +1229,112 @@ public final class ContentManagerDialog {
             if (item.label != null && !item.label.isEmpty()) g.add("Label", item.label);
             g.add("File size", ContentInstallerFormat.size(item.size));
         } else {
-            // palette swatches
-            String[] keys = {"background", "grid", "signal_on", "arrow", "bridge", "power"};
+            // все цвета палитры
+            String[] keys = {"background", "grid", "signal_on", "arrow", "getter", "bridge", "peg",
+                    "power", "not", "or", "and", "xor", "text"};
             for (String k : keys) {
                 String hex = item.colors.get(k);
                 if (hex == null) continue;
                 Color c = parseColor(hex, grid);
-                HBox chip = new HBox(7);
+                HBox chip = new HBox(6);
                 chip.setAlignment(Pos.CENTER_LEFT);
                 Region sw = new Region();
-                sw.setPrefSize(22, 22);
-                sw.setMinSize(22, 22);
-                sw.setStyle("-fx-background-color: " + UiKit.toHex(c) + "; -fx-background-radius: 5;"
-                        + "-fx-border-color: " + UiKit.rgba(grid, 0.35) + "; -fx-border-radius: 5; -fx-border-width: 1;");
-                Label l = UiKit.label(k + "  " + hex.toUpperCase(Locale.ROOT), Color.web(colors.getGrid(), 0.72), 9.5, true);
+                sw.setPrefSize(18, 18);
+                sw.setMinSize(18, 18);
+                sw.setStyle("-fx-background-color: " + UiKit.toHex(c) + "; -fx-background-radius: 4;"
+                        + "-fx-border-color: " + UiKit.rgba(grid, 0.35) + "; -fx-border-radius: 4; -fx-border-width: 1;");
+                Label l = UiKit.label(k + "  " + hex.toUpperCase(Locale.ROOT), Color.web(colors.getGrid(), 0.72), 9, true);
                 chip.getChildren().addAll(sw, l);
                 g.addNode(chip);
             }
-            g.add("Files", String.valueOf(item.files.size()));
-            g.add("Sprites", String.valueOf(item.sprites.size()));
         }
         return g;
+    }
+
+    private FlowPane buildSpritesGrid(ContentItem pack) {
+        final String[] sprites = {"arrow", "getter", "bridge", "peg", "power", "not", "or", "and", "xor", "text"};
+        final String[] labels = {"ARROW", "GETTER", "BRIDGE", "PEG", "POWER", "NOT", "OR", "AND", "XOR", "TEXT"};
+        FlowPane fp = new FlowPane(4, 6);
+        fp.setPrefWrapLength(316);
+        fp.setMaxWidth(318);
+        for (int i = 0; i < sprites.length; i++) {
+            final String sprite = sprites[i];
+            final Canvas tile = new Canvas(40, 40);
+            drawSpritePlaceholder(tile, pack, sprite);
+            Image cached = ContentPreviewLoader.getSprite(pack, sprite);
+            if (cached != null) {
+                drawSpriteTile(tile, cached, pack, sprite);
+            } else {
+                ContentPreviewLoader.requestSprite(pack, sprite, img -> {
+                    if (closed) return;
+                    drawSpriteTile(tile, img, pack, sprite);
+                });
+            }
+            Label name = UiKit.label(labels[i], Color.web(colors.getGrid(), 0.58), 8, true);
+            VBox cell = new VBox(3, tile, name);
+            cell.setAlignment(Pos.CENTER);
+            cell.setPrefWidth(60);
+            cell.setMinWidth(60);
+            fp.getChildren().add(cell);
+        }
+        return fp;
+    }
+
+    private void drawSpritePlaceholder(Canvas c, ContentItem pack, String sprite) {
+        GraphicsContext gc = c.getGraphicsContext2D();
+        double size = c.getWidth();
+        gc.clearRect(0, 0, size, size);
+        Color pbg = parseColor(pack.colors.get("background"), bg);
+        Color pgrid = parseColor(pack.colors.get("grid"), grid);
+        Color tint = parseColor(pack.colors.get(sprite), grid);
+        gc.setFill(pbg);
+        gc.fillRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
+        gc.setStroke(UiKitColor(pgrid, 0.35));
+        gc.setLineWidth(1);
+        gc.strokeRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
+        gc.setFill(UiKitColor(tint, 0.65));
+        gc.fillRoundRect(size * 0.32, size * 0.32, size * 0.36, size * 0.36, 4, 4);
+    }
+
+    private void drawSpriteTile(Canvas c, Image img, ContentItem pack, String sprite) {
+        GraphicsContext gc = c.getGraphicsContext2D();
+        double size = c.getWidth();
+        gc.clearRect(0, 0, size, size);
+        Color pbg = parseColor(pack.colors.get("background"), bg);
+        Color pgrid = parseColor(pack.colors.get("grid"), grid);
+        Color tint = parseColor(pack.colors.get(sprite), grid);
+        gc.setFill(pbg);
+        gc.fillRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
+        gc.setStroke(UiKitColor(pgrid, 0.35));
+        gc.setLineWidth(1);
+        gc.strokeRoundRect(0.5, 0.5, size - 1, size - 1, 7, 7);
+        PixelReader pr = img.getPixelReader();
+        int iw = (int) img.getWidth(), ih = (int) img.getHeight();
+        if (pr == null || iw <= 0 || ih <= 0) return;
+        double inset = 5, avail = size - inset * 2;
+        for (int y = 0; y < ih; y++) {
+            for (int x = 0; x < iw; x++) {
+                int argb = pr.getArgb(x, y);
+                int a = (argb >>> 24) & 255;
+                if (a < 16) continue;
+                int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+                if (r > 248 && g > 248 && b > 248) continue; // белый фон спрайта -> прозрачный
+                Color col;
+                if (r < 40 && g < 40 && b < 40) {
+                    col = tint; // чёрный рисунок перекрашиваем в цвет блока из пака
+                } else {
+                    col = Color.rgb(r, g, b, a / 255.0);
+                }
+                int dx0 = (int) Math.round(inset + x * avail / iw);
+                int dx1 = (int) Math.round(inset + (x + 1) * avail / iw);
+                int dy0 = (int) Math.round(inset + y * avail / ih);
+                int dy1 = (int) Math.round(inset + (y + 1) * avail / ih);
+                if (dx1 <= dx0) dx1 = dx0 + 1;
+                if (dy1 <= dy0) dy1 = dy0 + 1;
+                gc.setFill(col);
+                gc.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0);
+            }
+        }
     }
 
     /** Небольшая сетка плиточек статистики. */

@@ -30,6 +30,7 @@ public final class ContentItem {
     public final List<String> tags;
     public final String file;          // для MAP/CIRCUIT: относительный путь (уже URL-encoded из index.json)
     public final String dir;           // для TEXTUREPACK: относительный путь папки
+    public final String preview;       // относительный путь PNG-превью (уже URL-encoded) или ""
     public final long size;
     public final String sha256;
     public final int version;
@@ -55,6 +56,7 @@ public final class ContentItem {
         this.tags = b.tags;
         this.file = b.file;
         this.dir = b.dir;
+        this.preview = b.preview;
         this.size = b.size;
         this.sha256 = b.sha256;
         this.version = b.version;
@@ -104,7 +106,7 @@ public final class ContentItem {
 
     public static final class Builder {
         Kind kind;
-        String id = "", name = "", title = "", description = "", author = "", file = "", dir = "", sha256 = "", updated = "", label = "";
+        String id = "", name = "", title = "", description = "", author = "", file = "", dir = "", preview = "", sha256 = "", updated = "", label = "";
         List<String> tags = new ArrayList<>();
         long size;
         int version = 1;
@@ -123,6 +125,7 @@ public final class ContentItem {
         public Builder tags(List<String> v) { this.tags = v; return this; }
         public Builder file(String v) { this.file = v; return this; }
         public Builder dir(String v) { this.dir = v; return this; }
+        public Builder preview(String v) { this.preview = v == null ? "" : v; return this; }
         public Builder size(long v) { this.size = v; return this; }
         public Builder sha256(String v) { this.sha256 = v; return this; }
         public Builder version(int v) { this.version = v; return this; }

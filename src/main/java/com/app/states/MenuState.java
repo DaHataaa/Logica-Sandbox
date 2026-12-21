@@ -148,7 +148,7 @@ public class MenuState implements State {
 
     private void openContentLibrary() {
         Window owner = root.getScene() == null ? null : root.getScene().getWindow();
-        ContentManagerDialog.Result res = ContentManagerDialog.show(owner, ContentManagerDialog.Filter.ALL);
+        ContentManagerDialog.Result res = ContentManagerDialog.show(owner, ContentManagerDialog.Filter.MAPS);
         if (res == null) return;
         if (res.openMap != null && !res.openMap.isEmpty()) {
             loadMap(res.openMap);

@@ -142,7 +142,8 @@ public final class ContentCatalog {
                     .description(optString(o, "description", ""))
                     .author(optString(o, "author", "Community"))
                     .tags(strList(o, "tags"))
-                    .dir(dir).size(optLong(o, "size", 0)).sha256(sha)
+                    .dir(dir).preview(optString(o, "preview", ""))
+                    .size(optLong(o, "size", 0)).sha256(sha)
                     .version(optInt(o, "version", 1)).updated(optString(o, "updated", ""))
                     .files(files).colors(colors).sprites(sprites);
             out.add(b.build());
@@ -156,7 +157,7 @@ public final class ContentCatalog {
                 .description(optString(o, "description", ""))
                 .author(optString(o, "author", "Community"))
                 .tags(strList(o, "tags"))
-                .file(file)
+                .file(file).preview(optString(o, "preview", ""))
                 .size(optLong(o, "size", 0)).sha256(sha)
                 .version(optInt(o, "version", 1)).updated(optString(o, "updated", ""));
     }
