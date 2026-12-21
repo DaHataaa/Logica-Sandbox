@@ -208,6 +208,15 @@ public final class ContentState {
         return changed;
     }
 
+    /** Убирает запись реестра по элементу каталога (локальный файл при этом остаётся). */
+    public synchronized boolean unregister(ContentItem.Kind kind, String id) {
+        load();
+        if (kind == null || id == null || id.isEmpty()) return false;
+        boolean removed = entries.remove(kind.name() + "|" + id) != null;
+        if (removed) save();
+        return removed;
+    }
+
     /** Убирает из реестра записи, указывающие на удалённый локальный файл/папку. */
     public synchronized boolean unregisterByLocalFile(ContentItem.Kind kind, String localFile) {
         load();

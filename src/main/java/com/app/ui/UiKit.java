@@ -67,30 +67,50 @@ public final class UiKit {
     }
 
     public static Button button(String text, ColorConfig colors, ButtonKind kind) {
-        return button(text, colors, kind, false);
+        return makeButton(text, colors, kind, false, 13, 34);
+    }
+
+    /** Кнопка с явным размером шрифта и высотой: hover/disabled не меняют её габариты. */
+    public static Button button(String text, ColorConfig colors, ButtonKind kind, double fontSize, double height) {
+        return makeButton(text, colors, kind, false, fontSize, height);
     }
 
     /** Компактная кнопка для тулбаров (высота 28px, шрифт 12px). */
     public static Button smallButton(String text, ColorConfig colors, ButtonKind kind) {
-        return button(text, colors, kind, true);
+        return makeButton(text, colors, kind, true, 12, 28);
     }
 
-    private static Button button(String text, ColorConfig colors, ButtonKind kind, boolean compact) {
+    /** Компактная кнопка с явным размером шрифта и высотой. */
+    public static Button smallButton(String text, ColorConfig colors, ButtonKind kind, double fontSize, double height) {
+        return makeButton(text, colors, kind, true, fontSize, height);
+    }
+
+    private static Button makeButton(String text, ColorConfig colors, ButtonKind kind, boolean compact,
+                                     double fontSize, double height) {
         Button b = new Button(text);
-        applyButton(b, colors, kind, ButtonState.NORMAL, compact);
-        b.setOnMouseEntered(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.HOVER, compact); });
-        b.setOnMouseExited(e -> applyButton(b, colors, kind, ButtonState.NORMAL, compact));
-        b.setOnMousePressed(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.PRESSED, compact); });
+        b.getProperties().put("uk.fontSize", fontSize);
+        b.getProperties().put("uk.height", height);
+        b.getProperties().put("uk.compact", compact);
+        applyButton(b, colors, kind, ButtonState.NORMAL);
+        b.setOnMouseEntered(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.HOVER); });
+        b.setOnMouseExited(e -> applyButton(b, colors, kind, ButtonState.NORMAL));
+        b.setOnMousePressed(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.PRESSED); });
         b.setOnMouseReleased(e -> {
-            if (!b.isDisabled()) applyButton(b, colors, kind, b.isHover() ? ButtonState.HOVER : ButtonState.NORMAL, compact);
+            if (!b.isDisabled()) applyButton(b, colors, kind, b.isHover() ? ButtonState.HOVER : ButtonState.NORMAL);
         });
-        b.disabledProperty().addListener((o, was, now) -> applyButton(b, colors, kind, ButtonState.NORMAL, compact));
+        b.disabledProperty().addListener((o, was, now) -> applyButton(b, colors, kind, ButtonState.NORMAL));
         return b;
+    }
+
+    private static String num(double v) {
+        long l = Math.round(v);
+        if (Math.abs(v - l) < 0.001) return String.valueOf(l);
+        return String.valueOf(v);
     }
 
     private enum ButtonState { NORMAL, HOVER, PRESSED }
 
-    private static void applyButton(Button b, ColorConfig colors, ButtonKind kind, ButtonState st, boolean compact) {
+    private static void applyButton(Button b, ColorConfig colors, ButtonKind kind, ButtonState st) {
         String bg;
         String fg;
         String border;
@@ -114,27 +134,23 @@ public final class UiKit {
                 default -> { bg = colors.getBackground(); fg = colors.getGrid(); border = colors.getGrid(); }
             }
         }
-        if (compact) {
-            b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px; -fx-font-weight: bold;"
-                    + "-fx-background-color: " + border + ", " + bg + ";"
-                    + "-fx-background-insets: 0, 1.5;"
-                    + "-fx-background-radius: 4, 3;"
-                    + "-fx-text-fill: " + fg + ";"
-                    + "-fx-padding: 4 10 4 10;"
-                    + "-fx-min-width: 0; -fx-min-height: 28; -fx-pref-height: 28;"
-                    + "-fx-cursor: hand;"
-                    + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
-        } else {
-            b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 13px; -fx-font-weight: bold;"
-                    + "-fx-background-color: " + border + ", " + bg + ";"
-                    + "-fx-background-insets: 0, 1.5;"
-                    + "-fx-background-radius: 5, 4;"
-                    + "-fx-text-fill: " + fg + ";"
-                    + "-fx-padding: 7 14 7 14;"
-                    + "-fx-min-width: 0; -fx-min-height: 34; -fx-pref-height: 34;"
-                    + "-fx-cursor: hand;"
-                    + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
-        }
+        Object fsProp = b.getProperties().get("uk.fontSize");
+        Object hProp = b.getProperties().get("uk.height");
+        Object cProp = b.getProperties().get("uk.compact");
+        double fontSize = fsProp instanceof Number ? ((Number) fsProp).doubleValue() : 13;
+        double height = hProp instanceof Number ? ((Number) hProp).doubleValue() : 34;
+        boolean compact = Boolean.TRUE.equals(cProp);
+        String pad = compact ? "4 10 4 10" : "7 14 7 14";
+        String radii = compact ? "4, 3" : "5, 4";
+        b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: " + num(fontSize) + "px; -fx-font-weight: bold;"
+                + "-fx-background-color: " + border + ", " + bg + ";"
+                + "-fx-background-insets: 0, 1.5;"
+                + "-fx-background-radius: " + radii + ";"
+                + "-fx-text-fill: " + fg + ";"
+                + "-fx-padding: " + pad + ";"
+                + "-fx-min-width: 0; -fx-min-height: " + num(height) + "; -fx-pref-height: " + num(height) + ";"
+                + "-fx-cursor: hand;"
+                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
     }
 
     public static TextField field(ColorConfig colors, String initial, int maxLen) {

@@ -253,71 +253,49 @@ public final class LibraryPreviewRenderer {
     private static void drawPack(GraphicsContext gc, Path dir, Map<String, String> colors, List<String> sprites) throws Exception {
         Color bg = parseColor(colors.get("background"), Color.WHITE);
         Color grid = parseColor(colors.get("grid"), Color.BLACK);
+        // Фон и сетка в цветах пака (как клетки в редакторе)
         gc.setFill(bg);
         gc.fillRect(0, 0, W, H);
-        gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.22));
-        gc.setLineWidth(1);
-        for (double x = 20; x < W; x += 20) gc.strokeLine(x, 0, x, H);
-        for (double y = 20; y < H; y += 20) gc.strokeLine(0, y, W, y);
+        double cellSize = 32;
+        gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.45));
+        gc.setLineWidth(1.4);
+        for (double x = cellSize; x < W; x += cellSize) gc.strokeLine(x, 0, x, H);
+        for (double y = cellSize; y < H; y += cellSize) gc.strokeLine(0, y, W, y);
 
-        // Спрайты (все PNG пака) — крупными плитками, без мелких подписей
+        // Все блоки пака в одну линию прямо на сетке, без отдельных подписей и палитры
         List<String> sprs = sprites == null || sprites.isEmpty()
                 ? java.util.Arrays.asList(ContentInstaller.REQUIRED_SPRITES) : sprites;
-        int perRow = sprs.size() <= 10 ? Math.max(1, sprs.size()) : (sprs.size() + 1) / 2;
-        int rows = Math.max(1, (sprs.size() + perRow - 1) / perRow);
-        double gap = 10;
-        double tile = Math.min(58, (W - 70 - (perRow - 1) * gap) / perRow);
-        double rowStep = tile + gap;
-        double totalH = rows * tile + (rows - 1) * gap;
-        double paletteH = 46;
-        double top = Math.max(10, (H - paletteH - totalH) / 2.0);
+        int n = Math.max(1, sprs.size());
+        double gap = n <= 10 ? 10 : 6;
+        double tile = (W - 48 - (n - 1) * gap) / n;
+        if (tile < 16) {
+            gap = 3;
+            tile = (W - 24 - (n - 1) * gap) / n;
+        }
+        tile = Math.max(10, Math.floor(tile));
+        if (tile > cellSize * 3) tile = cellSize * 3;
+        double totalW = n * tile + (n - 1) * gap;
+        double startX = (W - totalW) / 2.0;
+        double y = Math.floor((H - tile) / 2.0);
         gc.setImageSmoothing(false);
         for (int i = 0; i < sprs.size(); i++) {
-            int r = i / perRow, c = i % perRow;
-            int inRow = Math.min(perRow, sprs.size() - r * perRow);
-            double rowW = inRow * tile + (inRow - 1) * gap;
-            double startX = (W - rowW) / 2.0;
-            double x = startX + c * (tile + gap);
-            double y = top + r * rowStep;
             String spr = sprs.get(i);
-            gc.setFill(Color.color(bg.getRed(), bg.getGreen(), bg.getBlue(), 0.55));
-            gc.fillRoundRect(x, y, tile, tile, 9, 9);
-            gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.40));
-            gc.setLineWidth(1.2);
-            gc.strokeRoundRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2, 9, 9);
+            double x = Math.floor(startX + i * (tile + gap));
+            // лёгкая подложка-клетка, чтобы блок читался на любом фоне
+            Color plate = bg.interpolate(grid, 0.07);
+            gc.setFill(plate);
+            gc.fillRoundRect(x, y, tile, tile, 8, 8);
+            gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.55));
+            gc.setLineWidth(1.4);
+            gc.strokeRoundRect(x + 0.7, y + 0.7, tile - 1.4, tile - 1.4, 8, 8);
             Path sp = dir.resolve(spr + ".png");
             if (Files.isRegularFile(sp)) {
-                Color tint = parseColor(colors.get(spr), Color.BLACK);
+                Color tint = parseColor(colors.get(spr), grid);
                 WritableImage img = tintedSprite(sp, tint);
                 if (img != null) {
-                    double inset = Math.max(6, tile * 0.16);
+                    double inset = Math.max(5, tile * 0.14);
                     gc.drawImage(img, x + inset, y + inset, tile - inset * 2, tile - inset * 2);
                 }
-            }
-        }
-
-        // Палитра (все цвета из colors.json, кроме author) — цветные полосы без подписей
-        List<Color> pal = new ArrayList<>();
-        for (Map.Entry<String, String> en : colors.entrySet()) {
-            if ("author".equals(en.getKey())) continue;
-            Color c = parseColorOrNull(en.getValue());
-            if (c != null) pal.add(c);
-        }
-        if (!pal.isEmpty()) {
-            int n = Math.min(pal.size(), 20);
-            double pgap = 6;
-            double sw = Math.min(70, (W - 70 - (n - 1) * pgap) / (double) n);
-            double sh = 16;
-            double totalW = n * sw + (n - 1) * pgap;
-            double cx0 = (W - totalW) / 2.0;
-            double cy = H - 34;
-            for (int i = 0; i < n; i++) {
-                double x = cx0 + i * (sw + pgap);
-                gc.setFill(pal.get(i));
-                gc.fillRoundRect(x, cy, sw, sh, 5, 5);
-                gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.5));
-                gc.setLineWidth(1.1);
-                gc.strokeRoundRect(x + 0.55, cy + 0.55, sw - 1.1, sh - 1.1, 5, 5);
             }
         }
     }

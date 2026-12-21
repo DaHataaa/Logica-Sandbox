@@ -202,10 +202,25 @@ public class HubState implements State {
     private double publishProgress = 0;
     private String publishMessage = "";
     private String publishError = "";
+    private int publishConflictVersion = 0;
+    private boolean publishWasInfoOnly = false;
+    private String catalogRemoveArmedKey = null;
+    private String catalogBusyKey = null;
+    private double catalogProgress = 0;
+    private String catalogMessage = "";
+
+    // Запоминаем состояние библиотеки между заходами в карту (ESC из редактора карты возвращает сюда же).
+    private static Area lastArea = Area.ALL;
+    private static KindFilter lastKindFilter = KindFilter.ALL;
+    private static String lastQuery = "";
+    private static String lastSelectedKey = null;
+    private static double lastScrollV = 0;
+    private static boolean hasLastLibraryState = false;
 
     private static final class PublishDraft {
         String key;
         ContentItem.Kind kind;
+        boolean infoOnly = false;
         String title = "";
         String author = "";
         String tags = "";
@@ -246,10 +261,32 @@ public class HubState implements State {
 
     public HubState() {
         initColors();
+        boolean restore = false;
+        if (hasLastLibraryState) {
+            area = lastArea == null ? Area.ALL : lastArea;
+            kindFilter = lastKindFilter == null ? KindFilter.ALL : lastKindFilter;
+            query = lastQuery == null ? "" : lastQuery;
+            selectedKey = lastSelectedKey;
+            savedScrollV = lastScrollV;
+            restore = savedScrollV > 0.001;
+        }
         index = LibraryIndex.load();
         buildRoot();
+        if (restore) restoreScrollSoon();
         attachListeners();
         refreshCatalog();
+    }
+
+    public Area getArea() {
+        return area;
+    }
+
+    public KindFilter getKindFilter() {
+        return kindFilter;
+    }
+
+    public String getQuery() {
+        return query == null ? "" : query;
     }
 
     // ============================================================
@@ -298,8 +335,14 @@ public class HubState implements State {
         if (pendingScrollKey != null) return;
         if (mode == Mode.LIBRARY && cardsScroll != null) {
             double v = savedScrollV;
+            if (v <= 0.001) return;
             Platform.runLater(() -> {
-                if (cardsScroll != null && pendingScrollKey == null) cardsScroll.setVvalue(v);
+                if (cardsScroll == null || pendingScrollKey != null) return;
+                if (cardsHost != null) {
+                    cardsHost.applyCss();
+                    cardsHost.layout();
+                }
+                cardsScroll.setVvalue(v);
             });
         }
     }
@@ -372,6 +415,15 @@ public class HubState implements State {
     @Override
     public void exit() {
         System.out.println("Exiting HubState");
+        if (mode == Mode.LIBRARY) {
+            rememberScroll();
+            lastArea = area;
+            lastKindFilter = kindFilter;
+            lastQuery = query == null ? "" : query;
+            lastSelectedKey = selectedKey;
+            lastScrollV = savedScrollV;
+            hasLastLibraryState = true;
+        }
         detachListeners();
         config.save();
         AudioManager.getInstance().refreshVolumes();
@@ -830,6 +882,7 @@ public class HubState implements State {
 
     private void onFilterChanged() {
         pendingScrollKey = null;
+        catalogRemoveArmedKey = null;
         if (publishKey != null && !publishBusy) {
             publishKey = null;
             publishDraft = null;
@@ -847,6 +900,8 @@ public class HubState implements State {
         publishKey = null;
         publishDraft = null;
         publishError = "";
+        publishConflictVersion = 0;
+        catalogRemoveArmedKey = null;
     }
 
     private void selectKey(String key) {
@@ -855,6 +910,7 @@ public class HubState implements State {
             setNotice("", false);
             deleteArmedKey = null;
             resetArmedKey = null;
+            catalogRemoveArmedKey = null;
         }
         selectedKey = key;
         newMapForm = false;
@@ -863,6 +919,7 @@ public class HubState implements State {
         publishKey = null;
         publishDraft = null;
         publishError = "";
+        publishConflictVersion = 0;
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(key), false);
         }
@@ -1152,19 +1209,20 @@ public class HubState implements State {
     }
 
     private PrimaryAction primaryActionFor(LibraryEntry e) {
+        boolean anyBusy = busyKey != null || catalogBusyKey != null;
         if (busyKey != null && busyKey.equals(e.key)) {
             return new PrimaryAction("WORKING...", true, true, null);
         }
+        if (catalogBusyKey != null && catalogBusyKey.equals(e.key)) {
+            return new PrimaryAction("WORKING...", true, true, null);
+        }
         if (e.status == LibraryEntry.Status.AVAILABLE) {
-            String lbl = "GET";
-            boolean dis = busyKey != null;
-            return new PrimaryAction(lbl, false, dis, () -> requestDownload(e));
+            return new PrimaryAction("GET", false, anyBusy, () -> requestDownload(e));
         }
         if (e.status == LibraryEntry.Status.UPDATE) {
-            boolean dis = busyKey != null;
-            return new PrimaryAction("UPDATE", true, dis, () -> requestDownload(e));
+            return new PrimaryAction("UPDATE", true, anyBusy, () -> requestDownload(e));
         }
-        boolean blocked = busyKey != null;
+        boolean blocked = anyBusy;
         switch (e.kind) {
             case MAP:
                 return new PrimaryAction("PLAY", false, blocked, () -> playMap(e));
@@ -1178,10 +1236,24 @@ public class HubState implements State {
         }
     }
 
+    private double effectiveBusyProgress(LibraryEntry e) {
+        return catalogBusyKey != null && catalogBusyKey.equals(e.key) ? catalogProgress : busyProgress;
+    }
+
+    private String effectiveBusyMessage(LibraryEntry e) {
+        String m = catalogBusyKey != null && catalogBusyKey.equals(e.key) ? catalogMessage : busyMessage;
+        return m == null || m.isEmpty() ? "Working..." : m;
+    }
+
+    private String pctText(double progress) {
+        int pct = (int) Math.round(Math.max(0, Math.min(1, progress)) * 100);
+        return pct + "%";
+    }
+
     private VBox buildCard(LibraryEntry e) {
         boolean isSel = e.key.equals(selectedKey);
         Color accent = accentFor(e.kind);
-        boolean busy = e.key.equals(busyKey);
+        boolean busy = e.key.equals(busyKey) || e.key.equals(catalogBusyKey);
         final double cw = cardWidth;
         final double bh = cardBandH;
         final double inner = cw - 28;
@@ -1217,24 +1289,25 @@ public class HubState implements State {
         HBox footer = new HBox(8);
         footer.setAlignment(Pos.CENTER_LEFT);
         footer.setPadding(new Insets(3, 0, 0, 0));
-        if (e.status != LibraryEntry.Status.AVAILABLE) footer.getChildren().add(statusBadge(e));
+        boolean pureLocal = e.item == null && e.status == LibraryEntry.Status.LOCAL;
+        if (e.status != LibraryEntry.Status.AVAILABLE && !pureLocal) footer.getChildren().add(statusBadge(e));
         footer.getChildren().add(UiKit.spacer());
 
         if (busy) {
-            cardBar = new ProgressBar(busyProgress);
+            double pr = effectiveBusyProgress(e);
+            cardBar = new ProgressBar(pr);
             cardBar.setPrefWidth(96);
             cardBar.setMinWidth(96);
             cardBar.setMaxWidth(96);
             cardBar.setPrefHeight(8);
             cardBar.setStyle("-fx-accent: " + UiKit.toHex(signal) + ";");
-            cardPct = UiKit.label(progressText(), Color.web(colors.getGrid(), 0.75), 11, true);
+            cardPct = UiKit.label(pctText(pr), Color.web(colors.getGrid(), 0.75), 11, true);
             footer.getChildren().addAll(cardBar, cardPct);
         } else {
             PrimaryAction pa = primaryActionFor(e);
-            Button act = UiKit.smallButton(pa.label, colors, pa.primary ? UiKit.ButtonKind.PRIMARY : UiKit.ButtonKind.SECONDARY);
-            act.setStyle(act.getStyle() + "-fx-font-size: 12.5px; -fx-padding: 5 13 5 13;");
+            Button act = UiKit.smallButton(pa.label, colors, pa.primary ? UiKit.ButtonKind.PRIMARY : UiKit.ButtonKind.SECONDARY, 12.5, 30);
             act.setDisable(pa.disabled);
-            if (busyKey != null && !busy) act.setDisable(true);
+            if ((busyKey != null || catalogBusyKey != null) && !busy) act.setDisable(true);
             act.setOnAction(ev -> {
                 ev.consume();
                 if (selectedKey == null || !selectedKey.equals(e.key)) selectKey(e.key);
@@ -1245,6 +1318,7 @@ public class HubState implements State {
 
         body.getChildren().addAll(top, title, desc, stats, footer);
         card.getChildren().addAll(band, body);
+        card.getProperties().put("localOrigin", isLocalOrigin(e));
         applyCardStyle(card, isSel, false);
 
         card.setOnMouseEntered(ev -> applyCardStyle(card, e.key.equals(selectedKey), true));
@@ -1296,6 +1370,17 @@ public class HubState implements State {
             }
             if (items.size() == 1) items.add(ContextMenuPopup.Item.info("NO ACTIONS"));
         }
+        if (AdminSession.isSignedIn() && e.item != null) {
+            items.add(new ContextMenuPopup.Item("", null, false));
+            items.add(new ContextMenuPopup.Item("EDIT INFO...", () -> {
+                selectKey(e.key);
+                openInfoForm(e);
+            }));
+            items.add(ContextMenuPopup.Item.confirm("REMOVE FROM CATALOG", "CONFIRM REMOVE FROM CATALOG?", () -> {
+                selectKey(e.key);
+                startUnpublish(e);
+            }));
+        }
         if (AdminSession.isSignedIn() && e.isLocal()) {
             items.add(new ContextMenuPopup.Item("", null, false));
             items.add(new ContextMenuPopup.Item("PUBLISH TO REPOSITORY...", () -> {
@@ -1316,6 +1401,7 @@ public class HubState implements State {
     }
 
     private void applyCardStyle(VBox card, boolean sel, boolean hover) {
+        boolean localOrigin = Boolean.TRUE.equals(card.getProperties().get("localOrigin"));
         String border;
         String width;
         String fill;
@@ -1324,11 +1410,11 @@ public class HubState implements State {
             width = "2";
             fill = UiKit.toHex(soft(signal, 0.94));
         } else if (hover) {
-            border = UiKit.rgba(grid, 0.55);
+            border = localOrigin ? UiKit.toHex(peg) : UiKit.rgba(grid, 0.58);
             width = "1.5";
             fill = UiKit.toHex(bg);
         } else {
-            border = UiKit.rgba(grid, 0.22);
+            border = localOrigin ? UiKit.rgba(peg, 0.62) : UiKit.rgba(grid, 0.24);
             width = "1.5";
             fill = UiKit.toHex(bg);
         }
@@ -1420,29 +1506,56 @@ public class HubState implements State {
     // Превью-полоса
     // ============================================================
 
+    private static boolean isLocalOrigin(LibraryEntry e) {
+        return e.item == null || e.status == LibraryEntry.Status.LOCAL;
+    }
+
     private Canvas buildBand(LibraryEntry e, double w, double h) {
         Canvas c = new Canvas(w, h);
         GraphicsContext gc = c.getGraphicsContext2D();
+        boolean localOrigin = isLocalOrigin(e);
         Image local = LibraryPreviewRenderer.get(e);
         if (local != null) {
             drawPreviewImage(gc, local, w, h);
-            return c;
-        }
-        ContentItem item = e.item;
-        if (item != null) {
-            Image cached = ContentPreviewLoader.getPreview(item);
-            if (cached != null) {
-                drawPreviewImage(gc, cached, w, h);
-                return c;
+        } else {
+            ContentItem item = e.item;
+            if (item != null) {
+                Image cached = ContentPreviewLoader.getPreview(item);
+                if (cached != null) {
+                    drawPreviewImage(gc, cached, w, h);
+                } else {
+                    drawBand(gc, e, w, h);
+                    if (item.preview != null && !item.preview.isEmpty()) {
+                        ContentPreviewLoader.requestPreview(item, loaded -> {
+                            drawPreviewImage(gc, loaded, w, h);
+                            drawOriginRibbon(gc, w, h, localOrigin);
+                        });
+                    }
+                }
+            } else {
+                drawBand(gc, e, w, h);
             }
-            drawBand(gc, e, w, h);
-            if (item.preview != null && !item.preview.isEmpty()) {
-                ContentPreviewLoader.requestPreview(item, loaded -> drawPreviewImage(gc, loaded, w, h));
-            }
-            return c;
         }
-        drawBand(gc, e, w, h);
+        drawOriginRibbon(gc, w, h, localOrigin);
         return c;
+    }
+
+    /** Угловая плашка на превью: LOCAL (файл на компьютере) или ONLINE (элемент каталога). */
+    private void drawOriginRibbon(GraphicsContext gc, double w, double h, boolean localOrigin) {
+        String text = localOrigin ? "LOCAL" : "ONLINE";
+        Color fill = localOrigin ? peg : bridge;
+        Color fg = (0.2126 * fill.getRed() + 0.7152 * fill.getGreen() + 0.0722 * fill.getBlue()) > 0.55
+                ? Color.web("#101010") : Color.web("#FFFFFF");
+        double fs = 11.0;
+        gc.setFont(Font.font("Monospaced", FontWeight.BOLD, fs));
+        double tw = text.length() * fs * 0.62 + 16;
+        double x = 10, y = 10, rh = 21;
+        gc.setFill(Color.color(fill.getRed(), fill.getGreen(), fill.getBlue(), 0.95));
+        gc.fillRoundRect(x, y, tw, rh, 5, 5);
+        gc.setFill(fg);
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.setTextBaseline(javafx.geometry.VPos.CENTER);
+        gc.fillText(text, x + 8, y + rh / 2.0 + 0.5);
     }
 
     private void drawPreviewImage(GraphicsContext gc, Image img, double w, double h) {
@@ -1612,7 +1725,7 @@ public class HubState implements State {
             detailScroll.setVvalue(0);
             return;
         }
-        boolean busy = e.key.equals(busyKey);
+        boolean busy = e.key.equals(busyKey) || e.key.equals(catalogBusyKey);
         Color accent = accentFor(e.kind);
 
         detailBox.getChildren().add(detailCaption("DETAILS"));
@@ -1632,7 +1745,8 @@ public class HubState implements State {
             detailBox.getChildren().add(metaL);
         }
 
-        HBox badges = new HBox(6, pill(e.kindLabel(), accent, bg), statusBadge(e));
+        HBox badges = new HBox(6, pill(e.kindLabel(), accent, bg));
+        if (!(e.item == null && e.status == LibraryEntry.Status.LOCAL)) badges.getChildren().add(statusBadge(e));
         badges.setAlignment(Pos.CENTER_LEFT);
         detailBox.getChildren().add(badges);
 
@@ -1705,17 +1819,16 @@ public class HubState implements State {
     private void buildDetailFooter(LibraryEntry e, boolean busy) {
         detailFooter.getChildren().clear();
         if (busy) {
-            detailStatus = UiKit.label(busyMessage == null || busyMessage.isEmpty() ? "Working..." : busyMessage,
-                    Color.web(colors.getGrid(), 0.72), 11.5, true);
+            double prog = effectiveBusyProgress(e);
+            detailStatus = UiKit.label(effectiveBusyMessage(e), Color.web(colors.getGrid(), 0.72), 11.5, true);
             detailStatus.setWrapText(true);
             detailStatus.setMaxWidth(318);
-            detailBar = new ProgressBar(busyProgress);
+            detailBar = new ProgressBar(prog);
             detailBar.setPrefWidth(318);
             detailBar.setMaxWidth(318);
             detailBar.setPrefHeight(10);
             detailBar.setStyle("-fx-accent: " + UiKit.toHex(signal) + ";");
-            Button waitBtn = UiKit.button("WORKING...", colors, UiKit.ButtonKind.PRIMARY);
-            waitBtn.setMaxWidth(Double.MAX_VALUE);
+            Button waitBtn = bigPrimaryButton("WORKING...", null);
             waitBtn.setDisable(true);
             detailFooter.getChildren().addAll(detailBar, detailStatus, waitBtn);
             return;
@@ -1728,15 +1841,18 @@ public class HubState implements State {
 
         boolean hasLocal = e.isLocal();
         if (hasLocal) {
+            boolean linked = e.item != null;
             if (e.kind == ContentItem.Kind.MAP) {
                 extra.getChildren().add(smallAction("RENAME", false, () -> startRename(e)));
                 boolean armed = e.key.equals(deleteArmedKey);
-                extra.getChildren().add(smallAction(armed ? "CONFIRM DELETE?" : "DELETE", armed, () -> confirmOrRunDelete(e)));
+                extra.getChildren().add(smallAction(armed ? (linked ? "CONFIRM REMOVE?" : "CONFIRM DELETE?") : (linked ? "REMOVE LOCAL COPY" : "DELETE"),
+                        armed, () -> confirmOrRunDelete(e)));
             } else if (e.kind == ContentItem.Kind.CIRCUIT) {
                 extra.getChildren().add(smallAction("RENAME", false, () -> startRename(e)));
                 extra.getChildren().add(smallAction("DUPLICATE", false, () -> duplicateCircuit(e)));
                 boolean armed = e.key.equals(deleteArmedKey);
-                extra.getChildren().add(smallAction(armed ? "CONFIRM DELETE?" : "DELETE", armed, () -> confirmOrRunDelete(e)));
+                extra.getChildren().add(smallAction(armed ? (linked ? "CONFIRM REMOVE?" : "CONFIRM DELETE?") : (linked ? "REMOVE LOCAL COPY" : "DELETE"),
+                        armed, () -> confirmOrRunDelete(e)));
             }
             if (e.item != null) {
                 boolean armed = e.key.equals(resetArmedKey);
@@ -1745,9 +1861,17 @@ public class HubState implements State {
             if (e.status == LibraryEntry.Status.LOCAL && e.item != null) {
                 extra.getChildren().add(smallAction("REPLACE WITH REPOSITORY", false, () -> requestDownload(e)));
             }
-            if (AdminSession.isSignedIn() && busyKey == null) {
+            if (AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
                 extra.getChildren().add(smallAction(e.item != null ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY", false,
                         () -> openPublishForm(e)));
+            }
+        }
+        if (AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
+            if (e.item != null) {
+                extra.getChildren().add(smallAction("EDIT INFO", false, () -> openInfoForm(e)));
+                boolean armed = e.key.equals(catalogRemoveArmedKey);
+                extra.getChildren().add(smallAction(armed ? "CONFIRM REMOVE FROM CATALOG?" : "REMOVE FROM CATALOG", armed,
+                        () -> confirmOrRunUnpublish(e)));
             }
         }
 
@@ -1765,23 +1889,18 @@ public class HubState implements State {
         } else if (e.status == LibraryEntry.Status.UPDATE && e.item != null) {
             label = "UPDATE TO v" + e.item.version;
         }
-        Button action = UiKit.button(label, colors, UiKit.ButtonKind.PRIMARY);
+        Button action = UiKit.button(label, colors, UiKit.ButtonKind.PRIMARY, 15, 42);
         action.setMaxWidth(Double.MAX_VALUE);
-        action.setPrefHeight(40);
-        action.setMinHeight(40);
         if (pa.disabled) {
             action.setDisable(true);
         } else if (pa.run != null) {
             action.setOnAction(ev -> pa.run.run());
         }
-        // после setDisable (UiKit перекрашивает кнопку) возвращаем увеличенную высоту
-        action.setStyle(action.getStyle() + "-fx-font-size: 15px; -fx-pref-height: 42px; -fx-min-height: 42px;");
         detailFooter.getChildren().add(action);
     }
 
     private Button smallAction(String text, boolean danger, Runnable run) {
-        Button b = UiKit.smallButton(text, colors, danger ? UiKit.ButtonKind.DANGER : UiKit.ButtonKind.SECONDARY);
-        b.setStyle(b.getStyle() + "-fx-font-size: 12.5px; -fx-padding: 5 11 5 11;");
+        Button b = UiKit.smallButton(text, colors, danger ? UiKit.ButtonKind.DANGER : UiKit.ButtonKind.SECONDARY, 12.5, 30);
         b.setOnAction(ev -> run.run());
         return b;
     }
@@ -1957,6 +2076,8 @@ public class HubState implements State {
         publishKey = null;
         publishDraft = null;
         publishError = "";
+        publishConflictVersion = 0;
+        catalogRemoveArmedKey = null;
         newMapForm = false;
         renameKey = null;
         setNotice("", false);
@@ -1967,12 +2088,9 @@ public class HubState implements State {
     }
 
     private Button bigPrimaryButton(String text, Runnable run) {
-        Button b = UiKit.button(text, colors, UiKit.ButtonKind.PRIMARY);
+        Button b = UiKit.button(text, colors, UiKit.ButtonKind.PRIMARY, 15, 42);
         b.setMaxWidth(Double.MAX_VALUE);
-        b.setPrefHeight(40);
-        b.setMinHeight(40);
         if (run != null) b.setOnAction(ev -> run.run());
-        b.setStyle(b.getStyle() + "-fx-font-size: 15px; -fx-pref-height: 42px; -fx-min-height: 42px;");
         return b;
     }
 
@@ -1985,11 +2103,8 @@ public class HubState implements State {
     }
 
     private Button footerSmallButton(String text, UiKit.ButtonKind kind, Runnable run) {
-        Button b = UiKit.smallButton(text, colors, kind);
+        Button b = UiKit.smallButton(text, colors, kind, 12.5, 32);
         b.setMaxWidth(Double.MAX_VALUE);
-        b.setPrefHeight(32);
-        b.setMinHeight(32);
-        b.setStyle(b.getStyle() + "-fx-font-size: 12.5px; -fx-pref-height: 32px; -fx-min-height: 32px;");
         if (run != null) b.setOnAction(ev -> run.run());
         return b;
     }
@@ -2112,7 +2227,7 @@ public class HubState implements State {
             openAdminPanel();
             return;
         }
-        if (busyKey != null || publishBusy) return;
+        if (busyKey != null || publishBusy || catalogBusyKey != null) return;
         selectedKey = e.key;
         newMapForm = false;
         renameKey = null;
@@ -2120,6 +2235,7 @@ public class HubState implements State {
         adminError = "";
         publishKey = e.key;
         publishError = "";
+        publishConflictVersion = 0;
         publishDraft = defaultPublishDraft(e);
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(e.key), false);
@@ -2127,10 +2243,49 @@ public class HubState implements State {
         refreshDetail();
     }
 
+    /** Правка только информации (meta/превью) элемента каталога — без изменения контент-файла. */
+    private void openInfoForm(LibraryEntry e) {
+        if (e == null || e.item == null) return;
+        if (!AdminSession.isSignedIn()) {
+            openAdminPanel();
+            return;
+        }
+        if (busyKey != null || publishBusy || catalogBusyKey != null) return;
+        selectedKey = e.key;
+        newMapForm = false;
+        renameKey = null;
+        adminPanelOpen = false;
+        adminError = "";
+        publishKey = e.key;
+        publishError = "";
+        publishConflictVersion = 0;
+        publishDraft = defaultInfoDraft(e);
+        for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
+            applyCardStyle(en.getValue(), en.getKey().equals(e.key), false);
+        }
+        refreshDetail();
+    }
+
+    private PublishDraft defaultInfoDraft(LibraryEntry e) {
+        PublishDraft d = new PublishDraft();
+        d.key = e.key;
+        d.kind = e.kind;
+        d.infoOnly = true;
+        ContentItem it = e.item;
+        d.title = it.title == null || it.title.trim().isEmpty() ? e.displayTitle() : it.title;
+        d.description = it.description == null ? "" : it.description;
+        d.author = it.author == null ? "" : it.author;
+        if (d.author.trim().isEmpty()) d.author = "Community";
+        d.tags = String.join(", ", it.tags);
+        d.version = String.valueOf(Math.max(1, it.version));
+        return d;
+    }
+
     private PublishDraft defaultPublishDraft(LibraryEntry e) {
         PublishDraft d = new PublishDraft();
         d.key = e.key;
         d.kind = e.kind;
+        d.infoOnly = false;
         ContentItem it = e.item;
         if (it != null) {
             d.title = it.title == null || it.title.trim().isEmpty() ? e.displayTitle() : it.title;
@@ -2174,37 +2329,51 @@ public class HubState implements State {
             refreshDetail();
             return;
         }
+        if (publishDraft == null || !e.key.equals(publishDraft.key)) publishDraft = defaultPublishDraft(e);
+        final PublishDraft d = publishDraft;
+        boolean info = d.infoOnly && e.item != null;
         boolean update = e.item != null;
-        detailBox.getChildren().add(detailCaption(update ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY"));
+        detailBox.getChildren().add(detailCaption(info ? "EDIT INFO" : (update ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY")));
 
         if (publishBusy) {
             Canvas prev = buildBand(e, DETAIL_W, 104);
             Label title = wrappedLabel(e.displayTitle(), grid, 20, true, 318);
-            Label note = wrappedLabel("Uploading files, preview and index.json as one commit. Do not close the app.",
+            Label note = wrappedLabel(info
+                            ? "Saving metadata and index.json as one commit. Do not close the app."
+                            : "Uploading files, preview and index.json as one commit. Do not close the app.",
                     Color.web(colors.getGrid(), 0.62), 12, false, 318);
             detailBox.getChildren().addAll(prev, title, note);
-            publishStatus = wrappedLabel(publishMessage == null || publishMessage.isEmpty() ? "Publishing..." : publishMessage,
+            publishStatus = wrappedLabel(publishMessage == null || publishMessage.isEmpty() ? "Working..." : publishMessage,
                     Color.web(colors.getGrid(), 0.78), 12, true, 318);
             publishBar = new ProgressBar(publishProgress);
             publishBar.setPrefWidth(318);
             publishBar.setMaxWidth(318);
             publishBar.setPrefHeight(10);
             publishBar.setStyle("-fx-accent: " + UiKit.toHex(signal) + ";");
-            Button wait = bigPrimaryButton("PUBLISHING...", null);
+            Button wait = bigPrimaryButton(info ? "SAVING..." : "PUBLISHING...", null);
             wait.setDisable(true);
             detailFooter.getChildren().addAll(publishStatus, publishBar, wait);
             detailScroll.setVvalue(0);
             return;
         }
-        if (publishDraft == null || !e.key.equals(publishDraft.key)) publishDraft = defaultPublishDraft(e);
-        final PublishDraft d = publishDraft;
 
         Canvas prev = buildBand(e, DETAIL_W, 104);
         detailBox.getChildren().add(prev);
         Label title = wrappedLabel(d.title, grid, 20, true, 318);
         detailBox.getChildren().add(title);
-        String badgeText = update ? "UPDATE  v" + e.item.version + " \u2192 v" + d.version : "NEW ITEM";
-        HBox badges = new HBox(6, pill(e.kindLabel(), accentFor(e.kind), bg), pill(badgeText, update ? power : peg, bg));
+        String badgeText;
+        Color badgeColor;
+        if (info) {
+            badgeText = "CATALOG  v" + e.item.version + "  \u00B7  INFO ONLY";
+            badgeColor = bridge;
+        } else if (update) {
+            badgeText = "UPDATE  v" + e.item.version + " \u2192 v" + d.version;
+            badgeColor = power;
+        } else {
+            badgeText = "NEW ITEM";
+            badgeColor = peg;
+        }
+        HBox badges = new HBox(6, pill(e.kindLabel(), accentFor(e.kind), bg), pill(badgeText, badgeColor, bg));
         badges.setAlignment(Pos.CENTER_LEFT);
         detailBox.getChildren().add(badges);
 
@@ -2258,41 +2427,68 @@ public class HubState implements State {
         fields.getChildren().add(descF);
         detailBox.getChildren().add(fields);
 
-        Label files = wrappedLabel(ContentPublisher.describeTarget(e),
+        Label files = wrappedLabel(info
+                        ? ContentPublisher.describeInfoTarget(e) + (e.isLocal() ? " + preview" : "")
+                        : ContentPublisher.describeTarget(e),
                 Color.web(colors.getGrid(), 0.64), 11.5, false, 318);
         detailBox.getChildren().addAll(detailCaption("REPOSITORY FILES"), files);
 
-        Runnable submit = () -> submitPublish(e, d, titleF, authorF, tagsF, descF, verF);
-        if (publishError != null && !publishError.isEmpty()) {
-            detailFooter.getChildren().add(wrappedLabel(publishError, power, 11.5, true, 318));
-        }
-        Button publish = bigPrimaryButton("PUBLISH", submit);
         Button cancel = footerSmallButton("CANCEL", UiKit.ButtonKind.SECONDARY, () -> {
             publishKey = null;
             publishDraft = null;
             publishError = "";
+            publishConflictVersion = 0;
             refreshAll();
         });
-        detailFooter.getChildren().addAll(publish, cancel);
+
+        if (publishConflictVersion > 0) {
+            int targetVer = d.infoOnly ? Math.max(parseVersionSafe(d.version), publishConflictVersion) : publishConflictVersion + 1;
+            detailFooter.getChildren().add(wrappedLabel(
+                    "Catalog already has v" + publishConflictVersion + " (" + (e.item == null ? e.displayTitle() : e.item.displayTitle()) + "). "
+                            + (d.infoOnly ? "Save info on top?" : "Publish on top as v" + targetVer + "?"),
+                    power, 11.5, true, 318));
+            Button overwrite = bigPrimaryButton((d.infoOnly ? "SAVE OVER CATALOG v" : "PUBLISH AS v") + targetVer,
+                    () -> submitPublish(e, d, titleF, authorF, tagsF, descF, verF, true));
+            detailFooter.getChildren().addAll(overwrite, cancel);
+        } else {
+            if (publishError != null && !publishError.isEmpty()) {
+                detailFooter.getChildren().add(wrappedLabel(publishError, power, 11.5, true, 318));
+            }
+            Button publish = bigPrimaryButton(info ? "SAVE INFO" : "PUBLISH",
+                    () -> submitPublish(e, d, titleF, authorF, tagsF, descF, verF, false));
+            detailFooter.getChildren().addAll(publish, cancel);
+        }
         detailScroll.setVvalue(0);
         Platform.runLater(titleF::requestFocus);
     }
 
+    private int parseVersionSafe(String s) {
+        try {
+            int v = Integer.parseInt(s == null ? "" : s.trim());
+            return v >= 1 ? v : 1;
+        } catch (Exception ex) {
+            return 1;
+        }
+    }
+
     private void submitPublish(LibraryEntry e, PublishDraft d, TextField titleF, TextField authorF,
-                               TextField tagsF, TextArea descF, TextField verF) {
+                               TextField tagsF, TextArea descF, TextField verF, boolean allowOverwrite) {
         if (publishBusy) return;
         d.title = ContentPublisher.cleanLine(titleF.getText(), 80);
         d.author = ContentPublisher.cleanLine(authorF.getText(), 60);
         d.tags = tagsF.getText() == null ? "" : tagsF.getText().trim();
         d.description = ContentPublisher.cleanLine(descF.getText(), 500);
         d.version = verF.getText() == null ? "" : verF.getText().trim();
+        boolean info = d.infoOnly && e.item != null;
         if (d.title.isEmpty()) {
             publishError = "Title is required.";
+            publishConflictVersion = 0;
             refreshDetail();
             return;
         }
         if (d.author.isEmpty()) {
             publishError = "Author is required.";
+            publishConflictVersion = 0;
             refreshDetail();
             return;
         }
@@ -2304,11 +2500,20 @@ public class HubState implements State {
         }
         if (version < 1 || version > 9999) {
             publishError = "Version must be a number from 1 to 9999.";
+            publishConflictVersion = 0;
             refreshDetail();
             return;
         }
-        if (e.item != null && version <= e.item.version) {
+        if (info) {
+            if (version < e.item.version) {
+                publishError = "Version must be at least v" + e.item.version + ".";
+                publishConflictVersion = 0;
+                refreshDetail();
+                return;
+            }
+        } else if (e.item != null && version <= e.item.version) {
             publishError = "Version must be greater than the current v" + e.item.version + ".";
+            publishConflictVersion = 0;
             refreshDetail();
             return;
         }
@@ -2317,19 +2522,33 @@ public class HubState implements State {
             tags = ContentPublisher.cleanTags(ContentPublisher.splitTags(d.tags));
         } catch (java.io.IOException ex) {
             publishError = ex.getMessage();
+            publishConflictVersion = 0;
             refreshDetail();
             return;
         }
         if (tags.size() > 8) {
             publishError = "Too many tags (max 8).";
+            publishConflictVersion = 0;
             refreshDetail();
             return;
         }
-        byte[] png = LibraryPreviewRenderer.renderPng(e);
-        if (png == null) {
-            publishError = "Could not render preview for this item.";
-            refreshDetail();
-            return;
+        byte[] png;
+        if (info) {
+            png = e.isLocal() ? LibraryPreviewRenderer.renderPng(e) : null;
+            if (e.isLocal() && png == null) {
+                publishError = "Could not render preview for this item.";
+                publishConflictVersion = 0;
+                refreshDetail();
+                return;
+            }
+        } else {
+            png = LibraryPreviewRenderer.renderPng(e);
+            if (png == null) {
+                publishError = "Could not render preview for this item.";
+                publishConflictVersion = 0;
+                refreshDetail();
+                return;
+            }
         }
         ContentPublisher.Meta meta = new ContentPublisher.Meta();
         meta.title = d.title;
@@ -2339,28 +2558,42 @@ public class HubState implements State {
         meta.version = version;
 
         publishError = "";
+        publishConflictVersion = 0;
         publishBusy = true;
         publishProgress = 0;
-        publishMessage = "Preparing...";
+        publishMessage = info ? "Preparing info..." : "Preparing...";
+        publishWasInfoOnly = info;
         refreshDetail();
         final LibraryEntry entry = e;
+        final byte[] previewBytes = png;
+        final boolean infoOnly = info;
         Thread t = new Thread(() -> {
             try {
-                ContentPublisher.Result res = ContentPublisher.publish(entry.kind, entry, meta, png, (f, m) -> Platform.runLater(() -> {
+                ContentPublisher.ProgressListener pl = (f, m) -> Platform.runLater(() -> {
                     if (!publishBusy) return;
                     publishProgress = f;
                     publishMessage = m == null ? "" : m;
                     if (publishBar != null) publishBar.setProgress(f);
                     if (publishStatus != null) publishStatus.setText(publishMessage);
-                }));
+                });
+                ContentPublisher.Result res = infoOnly
+                        ? ContentPublisher.publishInfo(entry.item, meta, previewBytes, allowOverwrite, pl)
+                        : ContentPublisher.publish(entry.kind, entry, meta, previewBytes, allowOverwrite, pl);
                 Platform.runLater(() -> onPublishSuccess(res));
             } catch (Throwable ex) {
                 Platform.runLater(() -> {
                     publishBusy = false;
                     publishProgress = 0;
-                    String msg = ex.getMessage();
-                    if (msg == null || msg.trim().isEmpty()) msg = ex.getClass().getSimpleName();
-                    publishError = msg;
+                    if (ex instanceof ContentPublisher.CatalogMovedException) {
+                        ContentPublisher.CatalogMovedException cm = (ContentPublisher.CatalogMovedException) ex;
+                        publishConflictVersion = cm.currentVersion;
+                        publishError = "";
+                    } else {
+                        String msg = ex.getMessage();
+                        if (msg == null || msg.trim().isEmpty()) msg = ex.getClass().getSimpleName();
+                        publishError = msg;
+                        publishConflictVersion = 0;
+                    }
                     if (publishKey == null && index != null && index.findByKey(entry.key) != null) {
                         publishKey = entry.key;
                         selectedKey = entry.key;
@@ -2374,26 +2607,106 @@ public class HubState implements State {
     }
 
     private void onPublishSuccess(ContentPublisher.Result res) {
+        boolean wasInfo = publishWasInfoOnly;
         publishBusy = false;
         publishProgress = 1;
         publishKey = null;
         publishDraft = null;
         publishError = "";
+        publishConflictVersion = 0;
         service.applyCatalogText(res.indexJson);
         try {
             LibraryIndex fresh = LibraryIndex.load();
             LibraryEntry ne = fresh.findByKey(res.itemKey);
-            if (ne != null && ne.item != null) {
+            if (ne != null && ne.item != null && ne.localPath != null) {
                 String lf = ne.localFile;
                 if (lf == null || lf.isEmpty()) lf = ContentState.defaultLocalFile(ne.item);
                 state.markInstalled(ne.item, lf);
             }
         } catch (Exception ignored) {
         }
-        setNotice("Published \"" + res.title + "\" to repository (v" + res.version + ")", false);
+        setNotice((wasInfo ? "Saved info for \"" : "Published \"") + res.title + "\" in repository (v" + res.version + ")", false);
         if (mode == Mode.LIBRARY) {
             pendingScrollKey = res.itemKey;
             reloadIndex(res.itemKey);
+            refreshChrome();
+        }
+    }
+
+    // ============================================================
+    // Удаление элемента из каталога (админ)
+    // ============================================================
+
+    private void confirmOrRunUnpublish(LibraryEntry e) {
+        if (e == null || e.item == null) return;
+        if (!e.key.equals(catalogRemoveArmedKey)) {
+            catalogRemoveArmedKey = e.key;
+            deleteArmedKey = null;
+            resetArmedKey = null;
+            refreshDetail();
+            return;
+        }
+        catalogRemoveArmedKey = null;
+        startUnpublish(e);
+    }
+
+    private void startUnpublish(LibraryEntry e) {
+        if (e == null || e.item == null) return;
+        if (catalogBusyKey != null || busyKey != null || publishBusy) return;
+        final ContentItem item = e.item;
+        catalogBusyKey = e.key;
+        catalogProgress = 0;
+        catalogMessage = "Removing from catalog...";
+        setNotice("", false);
+        selectedKey = e.key;
+        newMapForm = false;
+        renameKey = null;
+        closeTransientPanels();
+        for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
+            applyCardStyle(en.getValue(), en.getKey().equals(e.key), false);
+        }
+        refreshAll();
+        Thread t = new Thread(() -> {
+            try {
+                ContentPublisher.Result res = ContentPublisher.unpublish(item.kind, item.id, (f, m) -> Platform.runLater(() -> {
+                    if (!e.key.equals(catalogBusyKey)) return;
+                    catalogProgress = f;
+                    catalogMessage = m == null ? "" : m;
+                    if (publishKey == null) {
+                        if (detailBar != null) detailBar.setProgress(f);
+                        if (detailStatus != null) detailStatus.setText(catalogMessage);
+                    }
+                }));
+                Platform.runLater(() -> onUnpublishSuccess(e, res));
+            } catch (Throwable ex) {
+                Platform.runLater(() -> {
+                    catalogBusyKey = null;
+                    catalogProgress = 0;
+                    String msg = ex.getMessage();
+                    if (msg == null || msg.trim().isEmpty()) msg = ex.getClass().getSimpleName();
+                    setNotice("Could not remove from catalog: " + msg, true);
+                    reloadIndex(e.key);
+                    refreshChrome();
+                });
+            }
+        }, "logica-content-remove");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void onUnpublishSuccess(LibraryEntry e, ContentPublisher.Result res) {
+        catalogBusyKey = null;
+        catalogProgress = 1;
+        service.applyCatalogText(res.indexJson);
+        try {
+            if (e.item != null) state.unregister(e.item.kind, e.item.id);
+        } catch (Exception ignored) {
+        }
+        String prefer = e.localFile != null && !e.localFile.isEmpty()
+                ? LibraryIndex.localKey(e.kind, e.localFile) : null;
+        setNotice("Removed \"" + res.title + "\" from catalog", false);
+        if (mode == Mode.LIBRARY) {
+            reloadIndex(prefer);
             refreshChrome();
         }
     }
@@ -2881,7 +3194,7 @@ public class HubState implements State {
     }
 
     private void deleteEntry(LibraryEntry e) {
-        if (e == null || !e.isLocal() || busyKey != null) return;
+        if (e == null || !e.isLocal() || busyKey != null || catalogBusyKey != null) return;
         boolean ok;
         if (e.kind == ContentItem.Kind.MAP) {
             ok = MapManager.deleteMap(e.localStem());
@@ -2896,10 +3209,13 @@ public class HubState implements State {
             refreshChrome();
             return;
         }
+        boolean linked = e.item != null;
+        String prefer = linked ? e.item.key() : null;
         state.unregisterByLocalFile(e.kind, e.localFile);
         if (e.key.equals(selectedKey)) selectedKey = null;
-        setNotice("Deleted \"" + e.displayTitle() + "\"", false);
-        reloadIndex(null);
+        setNotice(linked ? "Removed local copy \"" + e.displayTitle() + "\" — catalog copy stays online"
+                : "Deleted \"" + e.displayTitle() + "\"", false);
+        reloadIndex(prefer);
         if (selectedKey == null) {
             fixSelectionAfterDelete();
         }
@@ -3292,11 +3608,8 @@ public class HubState implements State {
             swatches.getChildren().add(sw);
         }
         nodes.add(swatches);
-        Button packsBtn = UiKit.smallButton("BROWSE TEXTURE PACKS", colors, UiKit.ButtonKind.SECONDARY);
+        Button packsBtn = UiKit.smallButton("BROWSE TEXTURE PACKS", colors, UiKit.ButtonKind.SECONDARY, 12.5, 32);
         packsBtn.setMaxWidth(Double.MAX_VALUE);
-        packsBtn.setPrefHeight(32);
-        packsBtn.setMinHeight(32);
-        packsBtn.setStyle(packsBtn.getStyle() + "-fx-font-size: 12.5px; -fx-pref-height: 32px; -fx-min-height: 32px;");
         packsBtn.setOnAction(e -> showLibraryPacks());
         nodes.add(packsBtn);
 
@@ -3943,7 +4256,7 @@ public class HubState implements State {
             if (mode == Mode.SETTINGS) {
                 leaveSettings();
             } else if (mode == Mode.LIBRARY) {
-                if (adminBusy || publishBusy) {
+                if (adminBusy || publishBusy || catalogBusyKey != null) {
                     // не закрываем панель во время сетевой операции
                 } else if (adminPanelOpen) {
                     adminPanelOpen = false;
