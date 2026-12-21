@@ -3153,34 +3153,16 @@ public class CircuitLibraryDialog {
     }
 
     private void drawSimpleBlock(GraphicsContext gc, SchCell c, double x0, double y0, double cell, boolean routable) {
-        if (c.name.equals("arrow")) {
-            double dx = 0, dy = 0;
-            switch (c.dir) {
-                case 'r': dx = 1; break;
-                case 'd': dy = 1; break;
-                case 'l': dx = -1; break;
-                default: dy = -1; break;
-            }
-            double px = -dy, py = dx;
-            double half = cell * 0.34;
-            double cx = x0 + cell / 2, cy = y0 + cell / 2;
-            gc.setFill(Color.web(colors.getArrow()));
-            gc.fillPolygon(
-                    new double[]{cx + dx * half, cx - dx * half * 0.7 + px * half * 0.82, cx - dx * half * 0.7 - px * half * 0.82},
-                    new double[]{cy + dy * half, cy - dy * half * 0.7 + py * half * 0.82, cy - dy * half * 0.7 - py * half * 0.82},
-                    3);
-        } else {
-            Color col;
-            try {
-                col = Color.web(colors.getColorForBlock(c.name));
-            } catch (Exception ex) {
-                col = Color.web(colors.getGrid());
-            }
-            gc.setFill(Color.color(col.getRed(), col.getGreen(), col.getBlue(), routable ? 1.0 : 0.42));
-            double inset = Math.max(0.5, cell * 0.18);
-            double s = Math.max(1, cell - 2 * inset);
-            gc.fillRect(x0 + inset, y0 + inset, s, s);
+        Color col;
+        try {
+            col = Color.web(colors.getColorForBlock(c.name));
+        } catch (Exception ex) {
+            col = Color.web(colors.getGrid());
         }
+        gc.setFill(Color.color(col.getRed(), col.getGreen(), col.getBlue(), routable ? 1.0 : 0.42));
+        double inset = Math.max(0.5, cell * 0.18);
+        double s = Math.max(1, cell - 2 * inset);
+        gc.fillRect(x0 + inset, y0 + inset, s, s);
     }
 
     private WritableImage getSpriteImage(String name, char dirChar, int size) {

@@ -225,7 +225,7 @@ public final class CircuitRenderer {
 
             // 5. Порты: полупрозрачные стрелки направления + непрозрачные подписи
             if (def.ports != null && cellSize >= 4) {
-                Color arrowFill = Color.web(colors.raw.getArrow(), 0.42);
+                Color arrowFill = Color.web(colors.raw.getArrow(), 0.26);
                 for (int i = 0; i < def.ports.size(); i++) {
                     Port p = def.ports.get(i);
                     int bx = def.portBlockX(p);
@@ -273,7 +273,7 @@ public final class CircuitRenderer {
                                       int r, boolean mirrored, double originX, double originY,
                                       double cellSize, int fw, int fh, int defW, int defH) {
         if (def.ports == null || def.ports.isEmpty()) return;
-        Color busColor = Color.web(colors.raw.getArrow(), 0.72);
+        Color busColor = Color.web(colors.raw.getArrow(), 0.55);
         for (CircuitBuses.Group g : CircuitBuses.groupsOf(def.ports)) {
             if (g.ports == null || g.ports.isEmpty()) continue;
             int minOx = Integer.MAX_VALUE, maxOx = Integer.MIN_VALUE;
@@ -312,29 +312,29 @@ public final class CircuitRenderer {
             String text = g.name + "[" + g.msb + ":" + g.lsb + "]";
             int len = Math.max(1, text.length());
             double span = (ws == Side.TOP || ws == Side.BOTTOM) ? (x2 - x1) : (y2 - y1);
-            double maxFs = Math.min(cellSize * 0.62, span * 0.85 / (0.62 * len));
+            double maxFs = Math.min(cellSize * 0.50, span * 0.88 / (0.62 * len));
             maxFs = Math.max(4.0, maxFs);
-            if (maxFs < 4.0 || cellSize < 7) continue;
+            if (cellSize < 6) continue;
             gc.setFont(Font.font("Monospaced", FontWeight.BOLD, maxFs));
             gc.setFill(colors.grid);
             gc.setTextAlign(TextAlignment.CENTER);
             gc.setTextBaseline(VPos.CENTER);
             double mx = (x1 + x2) / 2.0;
-            double my = (y1 + y2) / 2.0;
             if (ws == Side.TOP) {
-                my = originY + cellSize * 1.45 + maxFs * 0.35;
-                gc.fillText(text, mx, my);
+                double my = originY + cellSize * 0.5;
+                gc.fillText(text, mx, my + maxFs * 0.03);
             } else if (ws == Side.BOTTOM) {
-                my = originY + fh * cellSize - cellSize * 1.45 - maxFs * 0.35;
-                gc.fillText(text, mx, my);
+                double my = originY + (fh - 0.5) * cellSize;
+                gc.fillText(text, mx, my + maxFs * 0.03);
             } else {
                 boolean left = ws == Side.LEFT;
-                double lx = originX + (left ? cellSize * 1.45 + maxFs * 0.35 : fw * cellSize - cellSize * 1.45 - maxFs * 0.35);
+                double lx = originX + (left ? 0.5 : fw - 0.5) * cellSize;
+                double my = (y1 + y2) / 2.0;
                 gc.save();
                 try {
                     gc.translate(lx, my);
                     gc.rotate(-90.0);
-                    gc.fillText(text, 0, 0);
+                    gc.fillText(text, 0, maxFs * 0.03);
                 } finally {
                     gc.restore();
                 }
@@ -395,7 +395,7 @@ public final class CircuitRenderer {
                 double miniY = centerY + ry;
 
                 boolean on = lit.isLit(pox, poy);
-                Color col = on ? colors.signalOn : Color.web(colors.raw.getArrow(), 0.42);
+                Color col = on ? colors.signalOn : Color.web(colors.raw.getArrow(), 0.26);
                 double dx = miniX - portX;
                 double dy = miniY - portY;
                 double tStart = rectExitFraction(dx, dy, portHalf);
