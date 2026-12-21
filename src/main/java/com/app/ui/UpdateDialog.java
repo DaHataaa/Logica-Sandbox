@@ -68,25 +68,25 @@ public final class UpdateDialog {
         notes.setMaxWidth(560);
         notes.setPrefHeight(190);
         notes.setMinHeight(110);
-        notes.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px;"
+        notes.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 13px;"
                 + "-fx-background-color: " + colors.getBackground() + ";"
                 + "-fx-text-fill: " + colors.getGrid() + ";"
                 + "-fx-control-inner-background: " + colors.getBackground() + ";"
                 + "-fx-highlight-fill: " + colors.getSignalOn() + ";"
                 + "-fx-highlight-text-fill: " + colors.getBackground() + ";"
-                + "-fx-border-color: " + UiKit.rgba(grid, 0.45) + "; -fx-border-width: 1.5; -fx-border-radius: 6;"
-                + "-fx-background-radius: 6; -fx-padding: 2;"
+                + "-fx-border-color: " + UiKit.rgba(grid, 0.28) + "; -fx-border-width: 1.5; -fx-border-radius: 6;"
+                + "-fx-background-radius: 6; -fx-padding: 4;"
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
         notes.setFocusTraversable(false);
 
         String pkgText = "Package: " + (info.assetName == null || info.assetName.isEmpty() ? "none" : info.assetName);
         if (info.assetSize > 0) pkgText += "  \u00B7  " + UpdateInstaller.formatSize(info.assetSize);
-        Label pkgLabel = UiKit.label(pkgText, Color.web(colors.getGrid(), 0.55), 11, false);
+        Label pkgLabel = UiKit.label(pkgText, Color.web(colors.getGrid(), 0.68), 11, true);
 
         String noteText = canSelfInstall
                 ? "Your maps, circuits, scripts and settings are kept. The app will restart after updating."
                 : blockReason;
-        Label noteLabel = UiKit.label(noteText, Color.web(colors.getGrid(), 0.62), 11.5, false);
+        Label noteLabel = UiKit.label(noteText, Color.web(colors.getGrid(), 0.72), 11.5, false);
         noteLabel.setWrapText(true);
         noteLabel.setMaxWidth(560);
         noteLabel.setMinHeight(javafx.scene.layout.Region.USE_PREF_SIZE);
@@ -170,8 +170,14 @@ public final class UpdateDialog {
             t.start();
         });
 
-        VBox root = new VBox(10, title, subtitle, notes, pkgLabel, noteLabel, progress, status, buttons);
-        root.setPadding(new Insets(18, 22, 18, 22));
+        javafx.scene.layout.Region stripe = new javafx.scene.layout.Region();
+        stripe.setPrefHeight(4);
+        stripe.setMinHeight(4);
+        stripe.setStyle("-fx-background-color: " + colors.getSignalOn() + ";");
+        VBox body = new VBox(10, title, subtitle, notes, pkgLabel, noteLabel, progress, status, buttons);
+        body.setPadding(new Insets(16, 22, 18, 22));
+        body.setStyle("-fx-background-color: " + colors.getBackground() + ";");
+        VBox root = new VBox(stripe, body);
         root.setStyle("-fx-background-color: " + colors.getBackground() + ";");
         root.setPrefWidth(604);
 

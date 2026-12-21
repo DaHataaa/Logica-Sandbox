@@ -484,7 +484,7 @@ public class CircuitLibraryDialog {
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(14, 22, 12, 22));
         bar.setStyle("-fx-background-color: " + colors.getBackground() + ";"
-                + "-fx-border-color: " + colors.getGrid() + "; -fx-border-width: 0 0 2 0;");
+                + "-fx-border-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.22) + "; -fx-border-width: 0 0 1.5 0;");
         return bar;
     }
 
@@ -494,8 +494,8 @@ public class CircuitLibraryDialog {
         left.setMinWidth(320);
         left.setMaxWidth(320);
         left.setPadding(new Insets(16, 16, 14, 22));
-        left.setStyle("-fx-background-color: " + colors.getBackground() + ";"
-                + "-fx-border-color: " + colors.getGrid() + "; -fx-border-width: 0 2 0 0;");
+        left.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getGrid()).interpolate(Color.web(colors.getBackground()), 0.965)) + ";"
+                + "-fx-border-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.2) + "; -fx-border-width: 0 1.5 0 0;");
 
         searchField = UiKit.field(colors, "", 40);
         searchField.setPromptText("Search circuits...");
@@ -518,7 +518,7 @@ public class CircuitLibraryDialog {
         Label hint = UiKit.label(embedded
                         ? "Right-click - actions\nDouble-click - edit circuit"
                         : "Right-click - actions\nDouble-click - place",
-                Color.web(colors.getGrid(), 0.58), 11, false);
+                Color.web(colors.getGrid(), 0.68), 11.5, false);
         hint.setWrapText(true);
         hint.setLineSpacing(2);
         hint.setPadding(new Insets(2, 2, 0, 2));
@@ -614,7 +614,7 @@ public class CircuitLibraryDialog {
         previewCard.getChildren().add(pvTools);
 
         Label pvHint = UiKit.label("Wheel - zoom · RMB drag - pan · Click port - label/bus",
-                Color.web(colors.getGrid(), 0.52), 10.5, false);
+                Color.web(colors.getGrid(), 0.68), 11.5, false);
         VBox previewCol = new VBox(4, previewCard, pvHint);
         previewCol.setMinWidth(PW + 12);
         previewCol.setPrefWidth(PW + 12);
@@ -644,13 +644,13 @@ public class CircuitLibraryDialog {
 
     private VBox buildViewTopSide() {
         viewTitleLabel = UiKit.label("", Color.web(colors.getGrid()), 24, true);
-        viewMetaLabel = UiKit.label("", Color.web(colors.getGrid(), 0.66), 12, true);
+        viewMetaLabel = UiKit.label("", Color.web(colors.getGrid(), 0.72), 12, true);
         viewTitleLabel.setWrapText(true);
         viewTitleLabel.setMaxWidth(FIELD_WIDTH);
         Label hint = UiKit.label(embedded
                         ? "Double-click — edit circuit   ·   Right-click — edit, duplicate, delete"
                         : "Double-click — place   ·   Right-click — edit, duplicate, delete",
-                Color.web(colors.getGrid(), 0.58), 11.5, false);
+                Color.web(colors.getGrid(), 0.68), 12, false);
         hint.setWrapText(true);
         hint.setMaxWidth(FIELD_WIDTH);
 
@@ -818,8 +818,8 @@ public class CircuitLibraryDialog {
         HBox bar = new HBox(statusLabel);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(8, 22, 8, 22));
-        bar.setStyle("-fx-background-color: " + colors.getBackground() + ";"
-                + "-fx-border-color: " + colors.getGrid() + "; -fx-border-width: 2 0 0 0;");
+        bar.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getGrid()).interpolate(Color.web(colors.getBackground()), 0.965)) + ";"
+                + "-fx-border-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.18) + "; -fx-border-width: 1 0 0 0;");
         return bar;
     }
 
@@ -873,37 +873,15 @@ public class CircuitLibraryDialog {
             action.run();
             return;
         }
-        ButtonType save = new ButtonType("SAVE", ButtonBar.ButtonData.YES);
-        ButtonType discard = new ButtonType("DISCARD", ButtonBar.ButtonData.NO);
-        ButtonType cancel = new ButtonType("CANCEL", ButtonBar.ButtonData.CANCEL_CLOSE);
-        Alert alert = new Alert(Alert.AlertType.CONFIRMATION, "", save, discard, cancel);
         Window ow = ownerWindow();
-        if (ow != null) alert.initOwner(ow);
-        alert.initModality(Modality.APPLICATION_MODAL);
-        alert.setTitle("Unsaved changes");
-        alert.setHeaderText("Save changes to \"" + displayEditName() + "\"?");
-        alert.setContentText("Your port assignments and labels will be lost if you discard them.");
-        alert.getDialogPane().setStyle("-fx-background-color: " + colors.getBackground()
-                + "; -fx-font-family: 'Monospaced';");
-        alert.setOnShown(ev -> {
-            Node header = alert.getDialogPane().lookup(".header-panel");
-            if (header != null) {
-                header.setStyle("-fx-background-color: " + colors.getSignalOn() + ";");
-            }
-            for (Node n : alert.getDialogPane().lookupAll(".button")) {
-                if (n instanceof Button) {
-                    Button b = (Button) n;
-                    b.setStyle(UiKit.fontCss(12, true)
-                            + "-fx-min-width: 0; -fx-min-height: 32; -fx-pref-height: 32;"
-                            + "-fx-background-insets: 0; -fx-cursor: hand;");
-                }
-            }
-        });
-        Optional<ButtonType> r = alert.showAndWait();
-        if (r.isEmpty() || r.get() == cancel) return;
-        if (r.get() == save) {
-            if (!saveEdit()) return;
-        }
+        int choice = UiKit.choiceDialog(ow, "Unsaved changes",
+                "Save changes to \"" + displayEditName() + "\"?\n"
+                        + "Your port assignments and labels will be lost if you discard them.",
+                new String[]{"CANCEL", "DISCARD", "SAVE"},
+                new UiKit.ButtonKind[]{UiKit.ButtonKind.SECONDARY, UiKit.ButtonKind.DANGER, UiKit.ButtonKind.PRIMARY},
+                2, 0, colors);
+        if (choice == 0) return;
+        if (choice == 2 && !saveEdit()) return;
         action.run();
     }
 
@@ -954,12 +932,12 @@ public class CircuitLibraryDialog {
         String meta = d.getBlockWidth() + "×" + d.getBlockHeight() + " · "
                 + d.countKind(Port.Kind.IN) + " IN · " + d.countKind(Port.Kind.OUT) + " OUT";
         if (d.getLayerCount() > 1) meta += " · " + d.getLayerCount() + " LAYERS";
-        Label metaLbl = UiKit.label(meta, Color.web(colors.getGrid(), 0.58), 10, false);
+        Label metaLbl = UiKit.label(meta, Color.web(colors.getGrid(), 0.68), 10.5, false);
 
         VBox textCol = new VBox(2, nameLbl, metaLbl);
         String desc = d.description == null ? "" : d.description.trim().replaceAll("\\s+", " ");
         if (!desc.isEmpty()) {
-            Label descLbl = UiKit.label(desc, Color.web(colors.getGrid(), 0.48), 10, false);
+            Label descLbl = UiKit.label(desc, Color.web(colors.getGrid(), 0.62), 10.5, false);
             descLbl.setMaxWidth(148);
             textCol.getChildren().add(descLbl);
         }
@@ -983,6 +961,14 @@ public class CircuitLibraryDialog {
             applyRowStyle(row, isRowSelected(d), false);
             row.setCursor(Cursor.DEFAULT);
         });
+        row.setOnMousePressed(e -> {
+            if (e.getButton() == MouseButton.PRIMARY) {
+                row.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getPower()).interpolate(Color.web(colors.getBackground()), 0.86)) + ";"
+                        + "-fx-border-color: " + colors.getPower() + "; -fx-border-width: 2;"
+                        + "-fx-border-radius: 7; -fx-background-radius: 7;");
+            }
+        });
+        row.setOnMouseReleased(e -> applyRowStyle(row, isRowSelected(d), row.isHover()));
         row.setOnMouseClicked(e -> {
             if (e.getButton() == MouseButton.PRIMARY) {
                 if (mode == Mode.VIEW) {

@@ -135,6 +135,18 @@ public class StyleManager {
                     "\n" +
                     ".corner {\n" +
                     "    -fx-background-color: %s;\n" +
+                    "}\n" +
+                    "\n" +
+                    ".tooltip {\n" +
+                    "    -fx-background-color: %s;\n" +
+                    "    -fx-text-fill: %s;\n" +
+                    "    -fx-font-family: 'Monospaced';\n" +
+                    "    -fx-font-size: 12px;\n" +
+                    "    -fx-background-radius: 5;\n" +
+                    "    -fx-border-color: %s;\n" +
+                    "    -fx-border-width: 1;\n" +
+                    "    -fx-border-radius: 5;\n" +
+                    "    -fx-padding: 5 8;\n" +
                     "}\n";
 
     public static String generateCSS() {
@@ -215,7 +227,8 @@ public class StyleManager {
                     emptyTextColor, titleColor,
                     iconTextNormal, iconBgHover, iconTextHover, iconBgPressed, iconTextPressed,
                     dialogBg, dialogHeader,
-                    dialogBg, dialogBg, scrollThumb, dialogBg
+                    dialogBg, dialogBg, scrollThumb, dialogBg,
+                    colors.getGrid(), colors.getBackground(), colors.getSignalOn()
             );
         } catch (RuntimeException e) {
             System.err.println("Failed to build CSS: " + e.getMessage());

@@ -4,87 +4,106 @@ import com.app.Config;
 import com.app.audio.AudioManager;
 import com.app.core.BlockType;
 import com.app.core.Direction;
-import com.app.graphics.SpriteManager;
 import com.app.graphics.ColorConfig;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
+import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Cursor;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.image.PixelWriter;
 import javafx.scene.input.KeyCode;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
-import javafx.scene.text.Font;
-import javafx.scene.text.Text;
-import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 
+/**
+ * Правая панель редактора карты: выбор блока, скорость симуляции, статус и слой.
+ * Единый стиль с хабом: спокойные подписи, читаемый контраст, hover/pressed/selected
+ * состояния у каждого элемента.
+ */
 public class BlockPalette extends VBox {
-    private final SpriteManager spriteManager;
+    private static final int PALETTE_WIDTH = 176;
+    private static final int ROW_SPACING = 4;
+
+    private final com.app.graphics.SpriteManager spriteManager;
+    private final ColorConfig rawColors;
     private final ColorConfig colors;
-    private int iconSize = 64;
-    private final int paletteWidth = 145;
+    private final Color bg;
+    private final Color ink;
+    private final Color signal;
+    private final Color power;
+    private final Color bridge;
+
+    private int iconSize = 44;
     private BlockType[] blockTypes;
     private int selectedIndex = 0;
     private Direction currentDirection = Direction.UP;
     private HBox[] itemContainers;
     private Canvas[] icons;
+    private Label[] keyLabels;
     private Runnable onSelectionChange;
     private Runnable onSpeedChange;
+    private int hoverIndex = -1;
+    private boolean pointerDown = false;
 
-    private Text layerText;
-    private Text simStatusText;
-    private Rectangle simStatusDot;
+    private Label simStatusText;
+    private Region simStatusDot;
+    private Label layerValueLabel;
+    private Label actualTpsLabel;
 
     private TextField speedField;
-    private Text actualTpsText;
     private PauseTransition speedDebounce;
 
     private int currentLayer = 0;
     private int maxLayers = 5;
     private boolean isSimulationRunning = true;
     private int currentSpeed = 60;
-
     private boolean suppressSpeedListener = false;
 
-    private static final String FIELD_BASE_STYLE =
-            "-fx-font-family: 'Monospace';" +
-                    "-fx-font-size: 18px;" +
-                    "-fx-alignment: center;" +
-                    "-fx-background-radius: 5;" +
-                    "-fx-border-radius: 5;" +
-                    "-fx-border-width: 2;" +
-                    "-fx-padding: 4 6 4 6;";
-
     public BlockPalette() {
-        super(10);
-        spriteManager = SpriteManager.getInstance();
-        colors = spriteManager.getColors();
+        super(5);
+        spriteManager = com.app.graphics.SpriteManager.getInstance();
+        rawColors = spriteManager.getColors();
+        ColorConfig ui = UiKit.uiColors();
+        colors = ui != null ? ui : rawColors;
+        bg = Color.web(colors.getBackground());
+        ink = Color.web(colors.getGrid());
+        signal = Color.web(colors.getSignalOn());
+        power = Color.web(colors.getPower());
+        bridge = Color.web(colors.getBridge());
+
         blockTypes = BlockType.values();
         icons = new Canvas[blockTypes.length];
         itemContainers = new HBox[blockTypes.length];
+        keyLabels = new Label[blockTypes.length];
         currentSpeed = Config.getInstance().getSimulationSpeed();
+        maxLayers = Math.max(1, Config.getInstance().getLayers());
 
-        maxLayers = Config.getInstance().getLayers();
-
-        String bgColor = colors.getBackground();
-        setStyle("-fx-background-color: " + bgColor + "; -fx-padding: 18; -fx-border-color: " + colors.getGrid() + "; -fx-border-width: 0 0 0 3;");
-
-        setPrefWidth(paletteWidth);
-        setMinWidth(paletteWidth);
-        setMaxWidth(paletteWidth);
+        setStyle("-fx-background-color: " + UiKit.toHex(bg) + ";"
+                + "-fx-padding: 14 12 12 12;"
+                + "-fx-border-color: " + UiKit.rgba(ink, 0.22) + ";"
+                + "-fx-border-width: 0 0 0 1.5;");
+        setPrefWidth(PALETTE_WIDTH);
+        setMinWidth(PALETTE_WIDTH);
+        setMaxWidth(PALETTE_WIDTH);
         setAlignment(Pos.TOP_CENTER);
+
+        Label caption = UiKit.label("BLOCKS", Color.web(colors.getGrid(), 0.58), 10.5, true);
+        caption.setMaxWidth(Double.MAX_VALUE);
+        caption.setPadding(new Insets(0, 0, 2, 4));
+        getChildren().add(caption);
 
         createItems();
         createSpeedControl();
-        createSimulationStatus();
-        createLayerDisplay();
+        createInfoCard();
 
-        // Слушаем собственную высоту, а не сцену: сцена одна на всё приложение,
-        // и внешние слушатели не давали бы старым палитрам собираться GC.
         heightProperty().addListener((h, oldH, newH) -> resizePalette());
         parentProperty().addListener((obs, old, newParent) -> {
             if (newParent != null) resizePalette();
@@ -96,30 +115,58 @@ public class BlockPalette extends VBox {
 
     private void createItems() {
         for (int i = 0; i < blockTypes.length; i++) {
+            final int index = i;
             BlockType type = blockTypes[i];
-            HBox row = new HBox(8);
-            row.setAlignment(Pos.CENTER_LEFT);
 
-            Text numberText = new Text(getNumberForIndex(i));
-            numberText.setFill(Color.web(colors.getGrid()));
-            numberText.setFont(Font.font("Monospace", 20));
+            Label key = UiKit.label(getNumberForIndex(i), Color.web(colors.getGrid(), 0.75), 11, true);
+            key.setAlignment(Pos.CENTER);
+            key.setMinSize(22, 22);
+            key.setPrefSize(22, 22);
+            key.setMaxSize(22, 22);
+            keyLabels[i] = key;
 
             Canvas canvas = new Canvas(iconSize, iconSize);
             canvas.setWidth(iconSize);
             canvas.setHeight(iconSize);
+            canvas.setMouseTransparent(true);
+            icons[i] = canvas;
 
-            final int index = i;
+            Label name = UiKit.label(type.getName().toUpperCase(java.util.Locale.ROOT), ink, 12.5, true);
+            name.setMaxWidth(Double.MAX_VALUE);
+
+            HBox row = new HBox(8, key, canvas, name);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.setPadding(new Insets(3, 6, 3, 6));
+            row.setMaxWidth(Double.MAX_VALUE);
+            row.setCursor(Cursor.HAND);
+
             row.setOnMouseClicked(e -> {
                 selectedIndex = index;
+                pointerDown = false;
                 updateSelection();
                 if (onSelectionChange != null) onSelectionChange.run();
                 AudioManager.getInstance().playBlockSelected(type);
             });
+            row.setOnMouseEntered(e -> {
+                hoverIndex = index;
+                refreshRowStyles();
+            });
+            row.setOnMouseExited(e -> {
+                if (hoverIndex == index) hoverIndex = -1;
+                pointerDown = false;
+                refreshRowStyles();
+            });
+            row.setOnMousePressed(e -> {
+                pointerDown = true;
+                refreshRowStyles();
+            });
+            row.setOnMouseReleased(e -> {
+                pointerDown = false;
+                refreshRowStyles();
+            });
 
             drawIcon(canvas, getSpriteName(type), type.hasDirection(), currentDirection);
-            icons[i] = canvas;
             itemContainers[i] = row;
-            row.getChildren().addAll(numberText, canvas);
             getChildren().add(row);
         }
         updateSelection();
@@ -127,66 +174,97 @@ public class BlockPalette extends VBox {
 
     private void createSpeedControl() {
         VBox speedBox = new VBox(5);
-        speedBox.setAlignment(Pos.CENTER);
-        speedBox.setStyle("-fx-padding: 10 0 10 0;");
+        speedBox.setPadding(new Insets(6, 0, 0, 0));
+        speedBox.setMaxWidth(Double.MAX_VALUE);
 
-        Rectangle topSeparator = new Rectangle(paletteWidth - 40, 2);
-        topSeparator.setFill(Color.web(colors.getGrid()));
+        speedBox.getChildren().add(separator());
 
-        Text speedLabel = new Text("SIM. SPEED");
-        speedLabel.setFill(Color.web(colors.getGrid()));
-        speedLabel.setFont(Font.font("Monospace", 14));
+        Label speedLabel = UiKit.label("SIM. SPEED", Color.web(colors.getGrid(), 0.58), 10.5, true);
+        speedLabel.setPadding(new Insets(0, 0, 0, 4));
 
         speedField = new TextField(getSpeedString(currentSpeed));
-        speedField.setPrefWidth(paletteWidth - 30);
-        speedField.setMaxWidth(paletteWidth - 30);
-        speedField.setStyle(fieldStyle(colors.getSignalOn()));
+        speedField.setPrefWidth(PALETTE_WIDTH - 24);
+        speedField.setMaxWidth(Double.MAX_VALUE);
+        speedField.setAlignment(Pos.CENTER);
+        speedField.setStyle(fieldStyle(false));
         speedField.setFocusTraversable(true);
+        speedField.setTooltip(new javafx.scene.control.Tooltip("Ticks per second: number, MAX or 0 (pause)"));
 
         speedField.textProperty().addListener((obs, oldText, newText) -> {
             if (suppressSpeedListener) return;
-            speedField.setStyle(fieldStyle(colors.getGrid()));
+            speedField.setStyle(fieldStyle(speedField.isFocused()));
         });
 
-        speedField.setOnAction(e -> {
-            applySpeedFromField();
-        });
-
+        speedField.setOnAction(e -> applySpeedFromField());
         speedField.focusedProperty().addListener((obs, wasFocused, isFocused) -> {
-            if (isFocused) {
-                speedField.setStyle(fieldStyle(colors.getGrid()));
-            }
-            if (wasFocused && !isFocused) {
-                speedField.setStyle(fieldStyle(colors.getSignalOn()));
-            }
+            speedField.setStyle(fieldStyle(isFocused));
+            if (wasFocused && !isFocused) applySpeedFromField();
         });
-
         speedField.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
                 setFieldTextSilently(getSpeedString(currentSpeed));
-                speedField.setStyle(fieldStyle(colors.getSignalOn()));
+                speedField.setStyle(fieldStyle(false));
                 speedField.getParent().requestFocus();
                 e.consume();
             }
         });
 
-        actualTpsText = new Text("actual: 0 TPS");
-        actualTpsText.setFill(Color.web(colors.getSignalOn()));
-        actualTpsText.setFont(Font.font("Monospace", 14));
-        actualTpsText.setStyle("-fx-font-weight: bold;");
+        actualTpsLabel = UiKit.label("actual: 0 TPS", Color.web(colors.getGrid(), 0.62), 11, true);
+        actualTpsLabel.setMaxWidth(Double.MAX_VALUE);
+        actualTpsLabel.setAlignment(Pos.CENTER);
 
-        speedBox.getChildren().addAll(topSeparator, speedLabel, speedField, actualTpsText);
+        speedBox.getChildren().addAll(speedLabel, speedField, actualTpsLabel);
         getChildren().add(speedBox);
     }
 
-    private String fieldStyle(String borderColor) {
-        String bg = colors.getBackground();
-        String fg = colors.getArrow();
-        return FIELD_BASE_STYLE +
-                "-fx-background-color: " + bg + ";" +
-                "-fx-text-fill: " + fg + ";" +
-                "-fx-control-inner-background: " + bg + ";" +
-                "-fx-border-color: " + borderColor + ";";
+    private void createInfoCard() {
+        VBox card = new VBox(6);
+        card.setPadding(new Insets(8, 10, 8, 10));
+        card.setMaxWidth(Double.MAX_VALUE);
+        card.setStyle("-fx-background-color: " + UiKit.toHex(soft(ink, 0.92)) + ";"
+                + "-fx-background-radius: 7; -fx-border-radius: 7;"
+                + "-fx-border-color: " + UiKit.rgba(ink, 0.16) + "; -fx-border-width: 1;");
+
+        Label statusCap = UiKit.label("STATUS", Color.web(colors.getGrid(), 0.58), 10, true);
+        simStatusDot = new Region();
+        simStatusDot.setMinSize(9, 9);
+        simStatusDot.setPrefSize(9, 9);
+        simStatusDot.setMaxSize(9, 9);
+        simStatusDot.setStyle("-fx-background-radius: 50%; -fx-background-color: " + UiKit.toHex(signal) + ";");
+        simStatusText = UiKit.label("RUNNING", signal, 12.5, true);
+        HBox statusRow = new HBox(7, statusCap, UiKit.spacer(), simStatusDot, simStatusText);
+        statusRow.setAlignment(Pos.CENTER_LEFT);
+
+        Label layerCap = UiKit.label("LAYER", Color.web(colors.getGrid(), 0.58), 10, true);
+        layerValueLabel = UiKit.label((currentLayer + 1) + " / " + maxLayers, signal, 12.5, true);
+        HBox layerRow = new HBox(7, layerCap, UiKit.spacer(), layerValueLabel);
+        layerRow.setAlignment(Pos.CENTER_LEFT);
+
+        card.getChildren().addAll(statusRow, layerRow);
+        getChildren().add(card);
+    }
+
+    private Region separator() {
+        Region sep = new Region();
+        sep.setPrefHeight(1);
+        sep.setMinHeight(1);
+        sep.setMaxHeight(1);
+        sep.setStyle("-fx-background-color: " + UiKit.rgba(ink, 0.18) + ";");
+        return sep;
+    }
+
+    private String fieldStyle(boolean focused) {
+        String border = focused ? UiKit.toHex(signal) : UiKit.rgba(ink, 0.45);
+        return "-fx-font-family: 'Monospaced'; -fx-font-size: 14px; -fx-font-weight: bold;"
+                + "-fx-alignment: center;"
+                + "-fx-background-color: " + UiKit.toHex(bg) + ";"
+                + "-fx-text-fill: " + UiKit.toHex(ink) + ";"
+                + "-fx-control-inner-background: " + UiKit.toHex(bg) + ";"
+                + "-fx-highlight-fill: " + UiKit.toHex(signal) + ";"
+                + "-fx-highlight-text-fill: " + UiKit.toHex(bg) + ";"
+                + "-fx-border-color: " + border + "; -fx-border-width: 2; -fx-border-radius: 5;"
+                + "-fx-background-radius: 5; -fx-padding: 5 8 5 8;"
+                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;";
     }
 
     private void setFieldTextSilently(String text) {
@@ -197,15 +275,12 @@ public class BlockPalette extends VBox {
 
     private void applySpeedFromField() {
         if (speedField == null) return;
-
-        String text = speedField.getText().trim().toUpperCase();
-
+        String text = speedField.getText().trim().toUpperCase(java.util.Locale.ROOT);
         if (text.isEmpty()) {
             setFieldTextSilently(getSpeedString(currentSpeed));
-            speedField.getParent().requestFocus();
+            speedField.setStyle(fieldStyle(speedField.isFocused()));
             return;
         }
-
         int newSpeed;
         if (text.equals("MAX") || text.equals("-1")) {
             newSpeed = -1;
@@ -217,73 +292,15 @@ public class BlockPalette extends VBox {
                 if (newSpeed < 0) newSpeed = -1;
             } catch (NumberFormatException e) {
                 setFieldTextSilently(getSpeedString(currentSpeed));
-                speedField.getParent().requestFocus();
+                speedField.setStyle(fieldStyle(speedField.isFocused()));
                 return;
             }
         }
-
         boolean changed = (newSpeed != currentSpeed);
         currentSpeed = newSpeed;
-
         setFieldTextSilently(getSpeedString(currentSpeed));
-        speedField.setStyle(fieldStyle(colors.getSignalOn()));
-        speedField.getParent().requestFocus();
-
-        if (changed && onSpeedChange != null) {
-            onSpeedChange.run();
-        }
-    }
-
-    private void createSimulationStatus() {
-        VBox statusBox = new VBox(5);
-        statusBox.setAlignment(Pos.CENTER);
-        statusBox.setStyle("-fx-padding: 10 0 10 0;");
-
-        Rectangle topSeparator = new Rectangle(paletteWidth - 40, 2);
-        topSeparator.setFill(Color.web(colors.getGrid()));
-
-        Text simLabel = new Text("SIM. STATUS");
-        simLabel.setFill(Color.web(colors.getGrid()));
-        simLabel.setFont(Font.font("Monospace", 14));
-
-        HBox statusRow = new HBox(8);
-        statusRow.setAlignment(Pos.CENTER);
-
-        simStatusDot = new Rectangle(12, 12);
-        simStatusDot.setArcWidth(6);
-        simStatusDot.setArcHeight(6);
-
-        simStatusText = new Text("RUNNING");
-        simStatusText.setFill(Color.web(colors.getSignalOn()));
-        simStatusText.setFont(Font.font("Monospace", 22));
-        simStatusText.setStyle("-fx-font-weight: bold;");
-
-        updateSimulationStatus(true);
-
-        statusRow.getChildren().addAll(simStatusDot, simStatusText);
-        statusBox.getChildren().addAll(topSeparator, simLabel, statusRow);
-        getChildren().add(statusBox);
-    }
-
-    private void createLayerDisplay() {
-        VBox layerBox = new VBox(5);
-        layerBox.setAlignment(Pos.CENTER);
-        layerBox.setStyle("-fx-padding: 10 0 10 0;");
-
-        Rectangle topSeparator = new Rectangle(paletteWidth - 40, 2);
-        topSeparator.setFill(Color.web(colors.getGrid()));
-
-        Text layerLabel = new Text("LAYER");
-        layerLabel.setFill(Color.web(colors.getGrid()));
-        layerLabel.setFont(Font.font("Monospace", 14));
-
-        layerText = new Text((currentLayer + 1) + " / " + maxLayers);
-        layerText.setFill(Color.web(colors.getSignalOn()));
-        layerText.setFont(Font.font("Monospace", 22));
-        layerText.setStyle("-fx-font-weight: bold");
-
-        layerBox.getChildren().addAll(topSeparator, layerLabel, layerText);
-        getChildren().add(layerBox);
+        speedField.setStyle(fieldStyle(speedField.isFocused()));
+        if (changed && onSpeedChange != null) onSpeedChange.run();
     }
 
     private String getSpeedString(int speed) {
@@ -299,19 +316,14 @@ public class BlockPalette extends VBox {
         this.currentSpeed = speed;
         if (speedField != null) {
             setFieldTextSilently(getSpeedString(speed));
-            speedField.setStyle(fieldStyle(colors.getSignalOn()));
+            speedField.setStyle(fieldStyle(speedField.isFocused()));
         }
     }
 
     public void setActualTps(int tps) {
-        if (actualTpsText == null) return;
-        String text;
-        if (currentSpeed == 0) {
-            text = "actual: paused";
-        } else {
-            text = "actual: " + tps + " TPS";
-        }
-        actualTpsText.setText(text);
+        if (actualTpsLabel == null) return;
+        String text = currentSpeed == 0 ? "actual: paused" : "actual: " + tps + " TPS";
+        actualTpsLabel.setText(text);
     }
 
     public void setOnSpeedChange(Runnable callback) { this.onSpeedChange = callback; }
@@ -321,35 +333,29 @@ public class BlockPalette extends VBox {
         if (simStatusText != null && simStatusDot != null) {
             if (isRunning) {
                 simStatusText.setText("RUNNING");
-                simStatusText.setFill(Color.web(colors.getSignalOn()));
-                simStatusDot.setFill(Color.web(colors.getSignalOn()));
+                simStatusText.setTextFill(signal);
+                simStatusDot.setStyle("-fx-background-radius: 50%; -fx-background-color: " + UiKit.toHex(signal) + ";");
             } else {
                 simStatusText.setText("PAUSED");
-                simStatusText.setFill(Color.web(colors.getGrid()));
-                simStatusDot.setFill(Color.web(colors.getGrid()));
+                simStatusText.setTextFill(UiKit.readableOn(bg, ink, 4.5));
+                simStatusDot.setStyle("-fx-background-radius: 50%; -fx-background-color: " + UiKit.rgba(ink, 0.6) + ";");
             }
         }
     }
 
     public void updateLayer(int layer) {
         this.currentLayer = layer;
-        if (layerText != null) {
-            layerText.setText((layer + 1) + " / " + maxLayers);
-            layerText.setFill(Color.web(colors.getSignalOn()));
-        }
+        if (layerValueLabel != null) layerValueLabel.setText((layer + 1) + " / " + maxLayers);
     }
 
     private void resizePalette() {
-        if (getScene() == null) return;
-        double sceneHeight = getHeight() > 0 ? getHeight() : getScene().getHeight();
-        double availableHeight = sceneHeight - 320;
-        int totalIcons = blockTypes.length;
-        int spacing = 10;
-        int minIconSize = (int) ((availableHeight - (totalIcons - 1) * spacing) / totalIcons);
-        if (minIconSize > paletteWidth - 40) minIconSize = paletteWidth - 40;
-        if (minIconSize < 20) minIconSize = 20;
-        if (minIconSize != iconSize) {
-            iconSize = minIconSize;
+        if (getScene() == null && getHeight() <= 0) return;
+        double h = getHeight() > 0 ? getHeight() : getScene().getHeight();
+        int target = (int) Math.round((h - 285.0) / 10.0 - 7.0);
+        if (target > 46) target = 46;
+        if (target < 20) target = 20;
+        if (target != iconSize) {
+            iconSize = target;
             resizeIcons();
         }
     }
@@ -376,7 +382,8 @@ public class BlockPalette extends VBox {
 
     private void drawIcon(Canvas canvas, String spriteName, boolean hasDirection, Direction dir) {
         GraphicsContext gc = canvas.getGraphicsContext2D();
-        gc.setFill(Color.web(colors.getBackground()));
+        gc.clearRect(0, 0, iconSize, iconSize);
+        gc.setFill(bg);
         gc.fillRect(0, 0, iconSize, iconSize);
 
         int[] sprite;
@@ -385,14 +392,7 @@ public class BlockPalette extends VBox {
         } else {
             sprite = spriteManager.getSprite(spriteName, iconSize);
         }
-
-        if (sprite != null) {
-            drawSprite(gc, sprite, iconSize, 0, 0);
-        }
-
-        gc.setStroke(Color.web(colors.getGrid()));
-        gc.setLineWidth(1);
-        gc.strokeRect(2, 2, iconSize - 4, iconSize - 4);
+        if (sprite != null) drawSprite(gc, sprite, iconSize, 0, 0);
     }
 
     private void drawSprite(GraphicsContext gc, int[] sprite, int size, int x, int y) {
@@ -408,25 +408,75 @@ public class BlockPalette extends VBox {
         }
     }
 
-    private void updateSelection() {
-        String signalOnColor = colors.getSignalOn();
-        String gridColor = colors.getGrid();
-
-        for (int i = 0; i < icons.length; i++) {
-            Canvas canvas = icons[i];
-            GraphicsContext gc = canvas.getGraphicsContext2D();
-            if (i == selectedIndex) {
-                gc.setStroke(Color.web(signalOnColor));
-                gc.setLineWidth(3);
-                gc.strokeRect(1, 1, iconSize - 2, iconSize - 2);
-                Text numberText = (Text) itemContainers[i].getChildren().get(0);
-                numberText.setFill(Color.web(signalOnColor));
-            } else {
-                drawIcon(canvas, getSpriteName(blockTypes[i]), blockTypes[i].hasDirection(), currentDirection);
-                Text numberText = (Text) itemContainers[i].getChildren().get(0);
-                numberText.setFill(Color.web(gridColor));
-            }
+    private void refreshRowStyles() {
+        for (int i = 0; i < itemContainers.length; i++) {
+            applyRowStyle(i);
+            drawIcon(icons[i], getSpriteName(blockTypes[i]), blockTypes[i].hasDirection(), currentDirection);
         }
+    }
+
+    private void applyRowStyle(int i) {
+        HBox row = itemContainers[i];
+        Label key = keyLabels[i];
+        Label name = (Label) row.getChildren().get(2);
+        boolean selected = i == selectedIndex;
+        boolean hover = i == hoverIndex && !selected;
+        boolean pressed = i == hoverIndex && pointerDown;
+
+        Color fill;
+        String fillCss;
+        String border;
+        double bw;
+        if (pressed) {
+            fill = power.interpolate(bg, 0.82);
+            fillCss = UiKit.toHex(fill);
+            border = UiKit.toHex(power);
+            bw = 1.8;
+        } else if (selected) {
+            fill = signal.interpolate(bg, 0.84);
+            fillCss = UiKit.toHex(fill);
+            border = UiKit.toHex(signal);
+            bw = 1.8;
+        } else if (hover) {
+            fill = soft(ink, 0.91);
+            fillCss = UiKit.toHex(fill);
+            border = UiKit.rgba(ink, 0.34);
+            bw = 1.3;
+        } else {
+            fill = bg;
+            fillCss = "transparent";
+            border = "transparent";
+            bw = 1.3;
+        }
+        row.setStyle("-fx-background-color: " + fillCss + ";"
+                + "-fx-background-radius: 7; -fx-border-radius: 7;"
+                + "-fx-border-color: " + border + "; -fx-border-width: " + bw + ";");
+
+        Color keyBg;
+        Color keyFg;
+        if (selected) {
+            keyBg = signal;
+            keyFg = UiKit.contrastOn(signal);
+        } else if (pressed) {
+            keyBg = power;
+            keyFg = UiKit.contrastOn(power);
+        } else {
+            keyBg = soft(ink, 0.86);
+            keyFg = UiKit.readableOn(keyBg, ink, 4.5);
+        }
+        key.setStyle(UiKit.fontCss(11, true) + "-fx-alignment: center;"
+                + "-fx-text-fill: " + UiKit.toHex(keyFg) + ";"
+                + "-fx-background-color: " + UiKit.toHex(keyBg) + ";"
+                + "-fx-background-radius: 5;");
+        name.setTextFill(selected ? UiKit.readableOn(fill, signal, 4.5) : UiKit.readableOn(fill, ink, 4.5));
+    }
+
+    private Color soft(Color base, double towardBg) {
+        return base.interpolate(bg, towardBg);
+    }
+
+    private void updateSelection() {
+        refreshRowStyles();
     }
 
     public void setDirection(Direction dir) {
@@ -434,7 +484,7 @@ public class BlockPalette extends VBox {
         for (int i = 0; i < icons.length; i++) {
             drawIcon(icons[i], getSpriteName(blockTypes[i]), blockTypes[i].hasDirection(), dir);
         }
-        updateSelection();
+        refreshRowStyles();
     }
 
     public BlockType getSelectedBlock() { return blockTypes[selectedIndex]; }
@@ -446,9 +496,7 @@ public class BlockPalette extends VBox {
             selectedIndex = index;
             updateSelection();
             if (onSelectionChange != null) onSelectionChange.run();
-            if (changed) {
-                AudioManager.getInstance().playBlockSelected(blockTypes[index]);
-            }
+            if (changed) AudioManager.getInstance().playBlockSelected(blockTypes[index]);
         }
     }
 

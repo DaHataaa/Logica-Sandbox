@@ -147,7 +147,7 @@ public class HubState implements State {
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
             .withZone(ZoneId.systemDefault());
     private static final double CARD_W = 342, CARD_BAND_H = 139;
-    private static final double CARD_MIN_W = 320, CARD_MAX_W = 520, CARD_GAP = 12, CARD_ASPECT = 640.0 / 260.0;
+    private static final double CARD_MIN_W = 300, CARD_MAX_W = 430, CARD_GAP = 12, CARD_ASPECT = 640.0 / 260.0;
     private static final double DETAIL_W = 318, DETAIL_BAND_H = 129;
     private static final double SIDE_W = 248, DETAIL_PANE_W = 372;
     private static final double EDITOR_W = 1560, EDITOR_H = 920;
@@ -528,9 +528,9 @@ public class HubState implements State {
     }
 
     private void addBrand(VBox side, String title, String subtitle) {
-        Label kicker = UiKit.label("LOGICA-SANDBOX", Color.web(colors.getGrid(), 0.55), 10, true);
+        Label kicker = UiKit.label("LOGICA-SANDBOX", Color.web(colors.getGrid(), 0.62), 10, true);
         Label t = UiKit.label(title, grid, 21, true);
-        Label sub = UiKit.label(subtitle, Color.web(colors.getGrid(), 0.64), 11.5, false);
+        Label sub = UiKit.label(subtitle, Color.web(colors.getGrid(), 0.72), 11.5, false);
         sub.setWrapText(true);
         sub.setMaxWidth(206);
         VBox brand = new VBox(3, kicker, t, sub);
@@ -539,7 +539,7 @@ public class HubState implements State {
     }
 
     private Label sectionCaption(String text) {
-        Label l = UiKit.label(text, Color.web(colors.getGrid(), 0.52), 10.5, true);
+        Label l = UiKit.label(text, Color.web(colors.getGrid(), 0.62), 10.5, true);
         l.setPadding(new Insets(0, 0, 3, 4));
         return l;
     }
@@ -613,46 +613,26 @@ public class HubState implements State {
         VBox side = sidebarBase();
         addBrand(side, "LIBRARY", "Maps, circuits, scripts & texture packs — local and online");
 
-        side.getChildren().add(sectionCaption("BROWSE"));
         VBox nav = new VBox(4);
         for (Area a : Area.values()) nav.getChildren().add(areaButton(a));
-        nav.setPadding(new Insets(4, 0, 10, 0));
         side.getChildren().add(nav);
 
-        side.getChildren().add(sectionCaption("CREATE"));
+        side.getChildren().add(divider());
+
         Button newMapBtn = navLikeButton("+ NEW MAP");
         newMapNavBtn = newMapBtn;
         newMapBtn.setTooltip(new Tooltip("Create a new map"));
         newMapBtn.setOnMouseEntered(e -> { if (!newMapForm) applyNavStyle(newMapBtn, false, true); });
         newMapBtn.setOnMouseExited(e -> { if (!newMapForm) applyNavStyle(newMapBtn, false, false); });
+        newMapBtn.setOnMousePressed(e -> applyNavStyle(newMapBtn, true, false));
+        newMapBtn.setOnMouseReleased(e -> applyNavStyle(newMapBtn, newMapForm, newMapBtn.isHover() && !newMapForm));
         newMapBtn.setOnAction(e -> showNewMapForm());
-        VBox create = new VBox(4, newMapBtn);
-        create.setPadding(new Insets(4, 0, 10, 0));
-        side.getChildren().add(create);
+        side.getChildren().add(newMapBtn);
 
-        side.getChildren().add(sectionCaption("PUBLISH"));
-        adminNavStatus = UiKit.label(AdminSession.isSignedIn() ? "ON" : "OFF", Color.web(colors.getGrid(), 0.6), 11, true);
-        HBox adminBox = navContent("ADMIN ACCESS", adminNavStatus);
-        adminNavBtn = new Button();
-        adminNavBtn.setGraphic(adminBox);
-        adminNavBtn.setMaxWidth(Double.MAX_VALUE);
-        adminNavBtn.setMinHeight(34);
-        adminNavBtn.setPrefHeight(34);
-        adminNavBtn.setAlignment(Pos.CENTER_LEFT);
-        adminNavBtn.setFocusTraversable(false);
-        adminNavBtn.setTooltip(new Tooltip("Enter the admin code to publish local items to the repository"));
-        adminNavBtn.setOnAction(e -> openAdminPanel());
-        adminNavBtn.setOnMouseEntered(e -> { if (!isAdminNavActive()) applyNavStyle(adminNavBtn, false, true); });
-        adminNavBtn.setOnMouseExited(e -> { if (!isAdminNavActive()) applyNavStyle(adminNavBtn, false, false); });
-        VBox publishBox = new VBox(4, adminNavBtn);
-        publishBox.setPadding(new Insets(4, 0, 10, 0));
-        side.getChildren().add(publishBox);
-
-        side.getChildren().add(sectionCaption("MARKS"));
         VBox legend = new VBox(6);
         legend.getChildren().add(originLegendRow("LOCAL", bridge, "only on this PC"));
         legend.getChildren().add(originLegendRow("ONLINE", peg, "catalog & updates"));
-        legend.setPadding(new Insets(4, 0, 10, 2));
+        legend.setPadding(new Insets(12, 0, 10, 4));
         side.getChildren().add(legend);
 
         Region grow = new Region();
@@ -660,12 +640,41 @@ public class HubState implements State {
 
         onlineDot = new Label("\u25CF");
         onlineDot.setStyle(UiKit.fontCss(10, true) + "-fx-text-fill: " + UiKit.rgba(grid, 0.45) + ";");
-        onlineText = UiKit.label("", Color.web(colors.getGrid(), 0.75), 11.5, true);
-        syncText = UiKit.label("", Color.web(colors.getGrid(), 0.56), 10.5, false);
+        onlineText = UiKit.label("", Color.web(colors.getGrid(), 0.78), 11.5, true);
+        syncText = UiKit.label("", Color.web(colors.getGrid(), 0.64), 10.5, false);
         syncText.setWrapText(true);
-        HBox statusRow = new HBox(6, onlineDot, onlineText);
+
+        refreshBtn = UiKit.smallButton("REFRESH", colors, UiKit.ButtonKind.SECONDARY, 11, 24);
+        refreshBtn.setTooltip(new Tooltip("Refresh catalog (F5)"));
+        refreshBtn.setOnAction(e -> {
+            setNotice("", false);
+            refreshCatalog();
+            refreshChrome();
+        });
+        HBox statusRow = new HBox(6, onlineDot, onlineText, UiKit.spacer(), refreshBtn);
         statusRow.setAlignment(Pos.CENTER_LEFT);
-        VBox statusBox = new VBox(3, statusRow, syncText);
+        VBox statusBox = new VBox(5, statusRow, syncText);
+        statusBox.setStyle("-fx-background-color: " + UiKit.toHex(soft(grid, 0.92)) + ";"
+                + "-fx-background-radius: 7; -fx-border-radius: 7;"
+                + "-fx-border-color: " + UiKit.rgba(grid, 0.16) + "; -fx-border-width: 1;"
+                + "-fx-padding: 8 9 8 9;");
+        statusBox.setMaxWidth(Double.MAX_VALUE);
+
+        adminNavStatus = UiKit.label(AdminSession.isSignedIn() ? "ON" : "OFF", Color.web(colors.getGrid(), 0.65), 11, true);
+        HBox adminBox = navContent("ADMIN ACCESS", adminNavStatus);
+        adminNavBtn = new Button();
+        adminNavBtn.setGraphic(adminBox);
+        adminNavBtn.setMaxWidth(Double.MAX_VALUE);
+        adminNavBtn.setMinHeight(30);
+        adminNavBtn.setPrefHeight(30);
+        adminNavBtn.setAlignment(Pos.CENTER_LEFT);
+        adminNavBtn.setFocusTraversable(false);
+        adminNavBtn.setTooltip(new Tooltip("Enter the admin code to publish local items to the repository"));
+        adminNavBtn.setOnAction(e -> openAdminPanel());
+        adminNavBtn.setOnMouseEntered(e -> { if (!isAdminNavActive()) applyNavStyle(adminNavBtn, false, true); });
+        adminNavBtn.setOnMouseExited(e -> { if (!isAdminNavActive()) applyNavStyle(adminNavBtn, false, false); });
+        adminNavBtn.setOnMousePressed(e -> applyNavStyle(adminNavBtn, true, false));
+        adminNavBtn.setOnMouseReleased(e -> applyNavStyle(adminNavBtn, isAdminNavActive(), adminNavBtn.isHover() && !isAdminNavActive()));
 
         updateBtn = UiKit.smallButton("", colors, UiKit.ButtonKind.PRIMARY);
         updateBtn.setTooltip(new Tooltip("Update available - click for details"));
@@ -681,18 +690,6 @@ public class HubState implements State {
             UpdateDialog.show(window(), info);
         });
 
-        refreshBtn = UiKit.smallButton("REFRESH", colors, UiKit.ButtonKind.SECONDARY);
-        refreshBtn.setMaxWidth(Double.MAX_VALUE);
-        refreshBtn.setOnAction(e -> {
-            setNotice("", false);
-            refreshCatalog();
-            refreshChrome();
-        });
-
-        Button repoBtn = UiKit.smallButton("OPEN ON GITHUB", colors, UiKit.ButtonKind.SECONDARY);
-        repoBtn.setMaxWidth(Double.MAX_VALUE);
-        repoBtn.setOnAction(e -> openInBrowser(ContentService.REPO_URL));
-
         Button settingsBtn = UiKit.smallButton("SETTINGS", colors, UiKit.ButtonKind.SECONDARY);
         settingsBtn.setMaxWidth(Double.MAX_VALUE);
         settingsBtn.setOnAction(e -> openSettings());
@@ -707,7 +704,7 @@ public class HubState implements State {
         exitBtn.setOnAction(e -> System.exit(0));
         HBox helpExit = new HBox(8, helpBtn, exitBtn);
 
-        VBox bottom = new VBox(8, divider(), statusBox, updateBtn, refreshBtn, repoBtn, settingsBtn, helpExit);
+        VBox bottom = new VBox(8, divider(), adminNavBtn, statusBox, updateBtn, settingsBtn, helpExit);
         side.getChildren().addAll(grow, bottom);
         refreshUpdateButton();
         return side;
@@ -722,14 +719,14 @@ public class HubState implements State {
         pill.setStyle(UiKit.fontCss(9.5, true) + "-fx-text-fill: " + UiKit.toHex(contrastOn(fill)) + ";"
                 + "-fx-background-color: " + UiKit.toHex(fill) + ";"
                 + "-fx-background-radius: 4; -fx-padding: 2 6 2 6;");
-        Label cap = UiKit.label(caption, Color.web(colors.getGrid(), 0.64), 11, false);
+        Label cap = UiKit.label(caption, Color.web(colors.getGrid(), 0.72), 11.5, false);
         HBox row = new HBox(7, pill, cap);
         row.setAlignment(Pos.CENTER_LEFT);
         return row;
     }
 
     private Button areaButton(Area a) {
-        Label count = UiKit.label("0", Color.web(colors.getGrid(), 0.6), 11, true);
+        Label count = UiKit.label("0", Color.web(colors.getGrid(), 0.72), 11, true);
         String label = a == Area.LIBRARY ? "My library" : "Online";
         HBox box = navContent(label, count);
         Button b = new Button();
@@ -754,6 +751,8 @@ public class HubState implements State {
         });
         b.setOnMouseEntered(e -> { if (!(a == area && !isPanelOpen())) applyNavStyle(b, false, true); });
         b.setOnMouseExited(e -> { if (!(a == area && !isPanelOpen())) applyNavStyle(b, false, false); });
+        b.setOnMousePressed(e -> applyNavStyle(b, true, false));
+        b.setOnMouseReleased(e -> applyNavStyle(b, a == area && !isPanelOpen(), b.isHover() && !(a == area && !isPanelOpen())));
         areaButtons.put(a, b);
         areaCounts.put(a, count);
         return b;
@@ -787,7 +786,7 @@ public class HubState implements State {
         main.setStyle(bgStyle());
 
         headerTitle = UiKit.label(area.title, grid, 23, true);
-        headerSubtitle = UiKit.label("", Color.web(colors.getGrid(), 0.6), 12, true);
+        headerSubtitle = UiKit.label("", Color.web(colors.getGrid(), 0.72), 12, true);
         VBox titles = new VBox(3, headerTitle, headerSubtitle);
         titles.setAlignment(Pos.CENTER_LEFT);
 
@@ -816,13 +815,15 @@ public class HubState implements State {
             });
             chip.setOnMouseEntered(e -> { if (kindFilter != k) applyChipStyle(chip, false, true); });
             chip.setOnMouseExited(e -> { if (kindFilter != k) applyChipStyle(chip, false, false); });
+            chip.setOnMousePressed(e -> { if (kindFilter != k) applyPressedChipStyle(chip, 12, "6 14 6 14", "15, 15", 30); });
+            chip.setOnMouseReleased(e -> { if (kindFilter != k) applyChipStyle(chip, false, chip.isHover()); });
             chipButtons.put(k, chip);
             chips.getChildren().add(chip);
         }
         HBox row2 = new HBox(10, chips);
         row2.setAlignment(Pos.CENTER_LEFT);
 
-        originCaption = UiKit.label("ORIGIN", Color.web(colors.getGrid(), 0.52), 10.5, true);
+        originCaption = UiKit.label("ORIGIN", Color.web(colors.getGrid(), 0.62), 10.5, true);
         originChipsBox = new HBox(6);
         originChipsBox.setAlignment(Pos.CENTER_LEFT);
         for (OriginFilter of : OriginFilter.values()) {
@@ -837,6 +838,8 @@ public class HubState implements State {
             });
             chip.setOnMouseEntered(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, true); });
             chip.setOnMouseExited(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, false); });
+            chip.setOnMousePressed(e -> { if (updatesOnly || originFilter != of) applyPressedChipStyle(chip, 11.5, "5 12 5 12", "14, 14", 27); });
+            chip.setOnMouseReleased(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, chip.isHover()); });
             originChipButtons.put(of, chip);
             originChipsBox.getChildren().add(chip);
         }
@@ -851,6 +854,8 @@ public class HubState implements State {
         });
         updatesChipButton.setOnMouseEntered(e -> { if (!updatesOnly) applyUpdatesChipStyle(false, true); });
         updatesChipButton.setOnMouseExited(e -> { if (!updatesOnly) applyUpdatesChipStyle(false, false); });
+        updatesChipButton.setOnMousePressed(e -> { if (!updatesOnly) applyPressedChipStyle(updatesChipButton, 11.5, "5 12 5 12", "14, 14", 27); });
+        updatesChipButton.setOnMouseReleased(e -> { if (!updatesOnly) applyUpdatesChipStyle(false, updatesChipButton.isHover()); });
         contextRow = new HBox(10);
         contextRow.setAlignment(Pos.CENTER_LEFT);
         contextRow.setVisible(false);
@@ -950,6 +955,16 @@ public class HubState implements State {
                 + "-fx-background-radius: 14; -fx-border-radius: 14; -fx-border-width: 1.3;"
                 + "-fx-border-color: " + border + "; -fx-padding: 5 12 5 12; -fx-cursor: hand;"
                 + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: 27;"
+                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
+    }
+
+    /** Единое состояние нажатия для чипов-фильтров. */
+    private void applyPressedChipStyle(Button b, double fontSize, String padding, String radius, double height) {
+        b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: " + fontSize + "px; -fx-font-weight: bold;"
+                + "-fx-background-color: " + UiKit.toHex(power) + "; -fx-text-fill: " + UiKit.toHex(contrastOn(power)) + ";"
+                + "-fx-background-radius: " + radius + "; -fx-border-radius: " + radius + "; -fx-border-width: 1.3;"
+                + "-fx-border-color: " + UiKit.toHex(power) + "; -fx-padding: " + padding + "; -fx-cursor: hand;"
+                + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: " + height + ";"
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
@@ -1601,7 +1616,7 @@ public class HubState implements State {
         body.setPadding(new Insets(11, 13, 11, 13));
 
         Label type = pill(e.kindLabel(), accent);
-        Label size = UiKit.label(sizeText(e.size), Color.web(colors.getGrid(), 0.55), 11, true);
+        Label size = UiKit.label(sizeText(e.size), Color.web(colors.getGrid(), 0.68), 11, true);
         HBox top = new HBox(6, type, UiKit.spacer(), size);
         top.setAlignment(Pos.CENTER_LEFT);
 
@@ -1611,12 +1626,12 @@ public class HubState implements State {
 
         String descText = e.description == null || e.description.trim().isEmpty()
                 ? defaultDescription(e) : clip(e.description, 132);
-        Label desc = UiKit.label(descText, Color.web(colors.getGrid(), 0.66), 12, false);
+        Label desc = UiKit.label(descText, Color.web(colors.getGrid(), 0.75), 12.5, false);
         desc.setWrapText(true);
         desc.setMaxWidth(inner);
-        desc.setMinHeight(34);
+        desc.setMinHeight(36);
 
-        Label stats = UiKit.label(statsLine(e), Color.web(colors.getGrid(), 0.58), 11.5, true);
+        Label stats = UiKit.label(statsLine(e), Color.web(colors.getGrid(), 0.70), 11.5, true);
         stats.setWrapText(false);
 
         HBox footer = new HBox(8);
@@ -1675,6 +1690,10 @@ public class HubState implements State {
 
         card.setOnMouseEntered(ev -> applyCardStyle(card, e.key.equals(selectedKey), true));
         card.setOnMouseExited(ev -> applyCardStyle(card, e.key.equals(selectedKey), false));
+        card.setOnMousePressed(ev -> {
+            if (ev.getButton() == MouseButton.PRIMARY && !publishBusy) applyCardPressedStyle(card);
+        });
+        card.setOnMouseReleased(ev -> applyCardStyle(card, e.key.equals(selectedKey), card.isHover()));
         card.setOnMouseClicked(ev -> {
             if (ev.getButton() == MouseButton.PRIMARY) {
                 if (publishBusy) {
@@ -1778,7 +1797,7 @@ public class HubState implements State {
         } else if (hover) {
             border = localOrigin ? UiKit.toHex(bridge) : UiKit.rgba(peg, 0.85);
             width = "1.5";
-            fill = UiKit.toHex(bg);
+            fill = UiKit.toHex(soft(signal, 0.965));
         } else {
             border = localOrigin ? UiKit.rgba(bridge, 0.68) : UiKit.rgba(peg, 0.68);
             width = "1.5";
@@ -1786,6 +1805,12 @@ public class HubState implements State {
         }
         card.setStyle("-fx-background-color: " + fill + ";"
                 + "-fx-border-color: " + border + "; -fx-border-width: " + width + ";"
+                + "-fx-border-radius: 9; -fx-background-radius: 9; -fx-cursor: hand;");
+    }
+
+    private void applyCardPressedStyle(VBox card) {
+        card.setStyle("-fx-background-color: " + UiKit.toHex(soft(signal, 0.92)) + ";"
+                + "-fx-border-color: " + UiKit.toHex(signal) + "; -fx-border-width: 2;"
                 + "-fx-border-radius: 9; -fx-background-radius: 9; -fx-cursor: hand;");
     }
 
@@ -2163,7 +2188,7 @@ public class HubState implements State {
 
         String meta = metaText(e);
         if (!meta.isEmpty()) {
-            Label metaL = UiKit.label(meta, Color.web(colors.getGrid(), 0.6), 11.5, true);
+            Label metaL = UiKit.label(meta, Color.web(colors.getGrid(), 0.72), 11.5, true);
             metaL.setWrapText(true);
             metaL.setMaxWidth(318);
             detailBox.getChildren().add(metaL);
@@ -2218,7 +2243,7 @@ public class HubState implements State {
             detailBox.getChildren().add(buildStats(e));
         }
 
-        Label fileInfo = UiKit.label(fileInfoText(e), Color.web(colors.getGrid(), 0.58), 11.5, false);
+        Label fileInfo = UiKit.label(fileInfoText(e), Color.web(colors.getGrid(), 0.68), 11.5, false);
         fileInfo.setWrapText(true);
         fileInfo.setMaxWidth(318);
         detailBox.getChildren().add(fileInfo);
@@ -2264,7 +2289,7 @@ public class HubState implements State {
     }
 
     private Label detailCaption(String text) {
-        return UiKit.label(text, Color.web(colors.getGrid(), 0.52), 11, true);
+        return UiKit.label(text, Color.web(colors.getGrid(), 0.62), 11, true);
     }
 
     private void buildDetailFooter(LibraryEntry e, boolean busy) {
@@ -3347,7 +3372,7 @@ public class HubState implements State {
             tile.setStyle("-fx-background-color: " + UiKit.toHex(soft(grid, 0.93)) + ";"
                     + "-fx-background-radius: 7;");
             Label v = UiKit.label(value == null ? "-" : value, grid, 15, true);
-            Label c = UiKit.label(caption, Color.web(colors.getGrid(), 0.56), 10.5, true);
+            Label c = UiKit.label(caption, Color.web(colors.getGrid(), 0.68), 10.5, true);
             tile.getChildren().addAll(v, c);
             getChildren().add(tile);
         }
@@ -3533,7 +3558,7 @@ public class HubState implements State {
                     + "-fx-border-color: " + UiKit.rgba(grid, 0.35) + "; -fx-border-radius: 4; -fx-border-width: 1;");
             Label l = UiKit.label(hex.toUpperCase(Locale.ROOT), Color.web(colors.getGrid(), 0.78), 10.5, true);
             chip.getChildren().addAll(sw, l);
-            Label cap = UiKit.label(k, Color.web(colors.getGrid(), 0.56), 10, true);
+            Label cap = UiKit.label(k, Color.web(colors.getGrid(), 0.68), 10, true);
             tile.getChildren().addAll(chip, cap);
             g.getChildren().add(tile);
         }
@@ -4020,10 +4045,10 @@ public class HubState implements State {
         message.setMinHeight(Region.USE_PREF_SIZE);
 
         String info = item.displayTitle() + "   \u00B7   " + sizeText(item.size);
-        Label infoL = UiKit.label(info, Color.web(colors.getGrid(), 0.64), 12, true);
+        Label infoL = UiKit.label(info, Color.web(colors.getGrid(), 0.72), 12, true);
         Label hint = null;
         if (item.kind == ContentItem.Kind.MAP || item.kind == ContentItem.Kind.TEXTUREPACK) {
-            hint = UiKit.label("KEEP BOTH saves the repository copy with a \" (2)\" suffix.", Color.web(colors.getGrid(), 0.58), 11.5, false);
+            hint = UiKit.label("KEEP BOTH saves the repository copy with a \" (2)\" suffix.", Color.web(colors.getGrid(), 0.68), 11.5, false);
             hint.setWrapText(true);
             hint.setMaxWidth(520);
         }
@@ -4135,6 +4160,8 @@ public class HubState implements State {
             });
             b.setOnMouseEntered(e -> { if (settingsSection != s) applyNavStyle(b, false, true); });
             b.setOnMouseExited(e -> { if (settingsSection != s) applyNavStyle(b, false, false); });
+            b.setOnMousePressed(e -> applyNavStyle(b, true, false));
+            b.setOnMouseReleased(e -> applyNavStyle(b, settingsSection == s, b.isHover() && settingsSection != s));
             applyNavStyle(b, settingsSection == s, false);
             nav.getChildren().add(b);
         }
@@ -4251,7 +4278,14 @@ public class HubState implements State {
         Button packsBtn = UiKit.smallButton("BROWSE TEXTURE PACKS", colors, UiKit.ButtonKind.SECONDARY, 12.5, 32);
         packsBtn.setMaxWidth(Double.MAX_VALUE);
         packsBtn.setOnAction(e -> showLibraryPacks());
-        nodes.add(packsBtn);
+        Button repoBtn = UiKit.smallButton("OPEN ON GITHUB", colors, UiKit.ButtonKind.SECONDARY, 12.5, 32);
+        repoBtn.setMaxWidth(Double.MAX_VALUE);
+        repoBtn.setOnAction(e -> openInBrowser(ContentService.REPO_URL));
+        HBox aboutButtons = new HBox(8, packsBtn, repoBtn);
+        HBox.setHgrow(packsBtn, Priority.ALWAYS);
+        HBox.setHgrow(repoBtn, Priority.ALWAYS);
+        aboutButtons.setMaxWidth(Double.MAX_VALUE);
+        nodes.add(aboutButtons);
 
         nodes.add(detailCaption("DATA FOLDER"));
         Label path = UiKit.label(String.valueOf(Config.getDataDir().toAbsolutePath()), Color.web(colors.getGrid(), 0.72), 11.5, false);
@@ -4491,7 +4525,7 @@ public class HubState implements State {
 
         VBox texts = new VBox(3, titleRow);
         if (hintText != null && !hintText.isEmpty()) {
-            Label hint = UiKit.label(hintText, Color.web(colors.getGrid(), 0.64), 12.5, false);
+            Label hint = UiKit.label(hintText, Color.web(colors.getGrid(), 0.72), 12.5, false);
             hint.setWrapText(true);
             texts.getChildren().add(hint);
         }
@@ -4650,20 +4684,16 @@ public class HubState implements State {
                 + "-fx-padding: 0;"
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
 
-        combo.setCellFactory(list -> new ListCell<>() {
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setText(null);
-                    setStyle("");
-                } else {
-                    setText(item);
-                    setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 14px; -fx-font-weight: bold;"
-                            + "-fx-text-fill: " + colors.getGrid() + ";"
-                            + "-fx-background-color: " + colors.getBackground() + ";");
+        combo.setCellFactory(list -> {
+            ListCell<String> cell = new ListCell<>() {
+                @Override
+                protected void updateItem(String item, boolean empty) {
+                    super.updateItem(item, empty);
+                    styleComboCell(this, item, empty);
                 }
-            }
+            };
+            cell.hoverProperty().addListener((o, was, now) -> styleComboCell(cell, cell.getItem(), cell.isEmpty()));
+            return cell;
         });
 
         combo.setButtonCell(new ListCell<>() {
@@ -4692,6 +4722,20 @@ public class HubState implements State {
         });
     }
 
+    private void styleComboCell(ListCell<String> cell, String item, boolean empty) {
+        if (empty || item == null) {
+            cell.setText(null);
+            cell.setStyle("");
+            return;
+        }
+        cell.setText(item);
+        Color bg = cell.isHover() ? Color.web(colors.getSignalOn()).interpolate(Color.web(colors.getBackground()), 0.82)
+                : Color.web(colors.getBackground());
+        cell.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 13.5px; -fx-font-weight: bold;"
+                + "-fx-text-fill: " + UiKit.toHex(UiKit.readableOn(bg, Color.web(colors.getGrid()), 4.5)) + ";"
+                + "-fx-background-color: " + UiKit.toHex(bg) + "; -fx-padding: 6 10 6 10;");
+    }
+
     private HBox boolRow(String labelText, String hintText, boolean initial,
                          boolean restartRequired, BoolConsumer apply) {
         Button toggle = new Button(initial ? "ON" : "OFF");
@@ -4705,6 +4749,8 @@ public class HubState implements State {
         });
         toggle.setOnMouseEntered(e -> styleToggle(toggle, isOn(toggle), false, true));
         toggle.setOnMouseExited(e -> styleToggle(toggle, isOn(toggle), false, false));
+        toggle.setOnMousePressed(e -> styleToggle(toggle, isOn(toggle), true, true));
+        toggle.setOnMouseReleased(e -> styleToggle(toggle, isOn(toggle), false, toggle.isHover()));
 
         return rowBase(labelText, hintText, toggle, restartRequired);
     }
@@ -4824,6 +4870,10 @@ public class HubState implements State {
         });
 
         styleSlider(slider);
+        slider.setOnMouseEntered(e -> applySliderThumbState(slider, true, false));
+        slider.setOnMouseExited(e -> applySliderThumbState(slider, false, false));
+        slider.setOnMousePressed(e -> applySliderThumbState(slider, true, true));
+        slider.setOnMouseReleased(e -> applySliderThumbState(slider, slider.isHover(), false));
         Platform.runLater(() -> {
             styleSlider(slider);
             updateFill.run();
@@ -4840,11 +4890,17 @@ public class HubState implements State {
             track.setStyle("-fx-background-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.28) + ";"
                     + "-fx-background-radius: 2; -fx-pref-height: 4; -fx-min-height: 4; -fx-max-height: 4;");
         }
+        applySliderThumbState(slider, false, false);
+    }
+
+    private void applySliderThumbState(Slider slider, boolean hover, boolean pressed) {
         Node thumb = slider.lookup(".thumb");
-        if (thumb != null) {
-            thumb.setStyle("-fx-background-color: " + colors.getSignalOn() + ";"
-                    + "-fx-background-radius: 50%; -fx-padding: 7;");
-        }
+        if (thumb == null) return;
+        Color fill = pressed ? Color.web(colors.getPower())
+                : hover ? Color.web(colors.getSignalOn()) : Color.web(colors.getSignalOn());
+        double pad = pressed ? 8 : hover ? 8 : 7;
+        thumb.setStyle("-fx-background-color: " + UiKit.toHex(fill) + ";"
+                + "-fx-background-radius: 50%; -fx-padding: " + pad + ";");
     }
 
     // ============================================================

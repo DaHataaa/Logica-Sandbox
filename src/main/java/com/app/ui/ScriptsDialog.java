@@ -75,7 +75,7 @@ public class ScriptsDialog {
         listScroll.setMaxWidth(300);
         VBox.setVgrow(listScroll, Priority.ALWAYS);
 
-        Label hint = UiKit.label("Right-click for actions", Color.web(colors.getGrid(), 0.58), 12, false);
+        Label hint = UiKit.label("Right-click - actions  ·  Esc - close", Color.web(colors.getGrid(), 0.68), 12, false);
         HBox hintBox = new HBox(hint);
         hintBox.setAlignment(Pos.CENTER_LEFT);
         hintBox.setPrefHeight(38);
@@ -91,10 +91,10 @@ public class ScriptsDialog {
 
         // Чёткий разделитель на всю высоту между списком и редактором
         Region divider = new Region();
-        divider.setMinWidth(2);
-        divider.setPrefWidth(2);
-        divider.setMaxWidth(2);
-        divider.setStyle("-fx-background-color: " + colors.getGrid() + ";");
+        divider.setMinWidth(1.5);
+        divider.setPrefWidth(1.5);
+        divider.setMaxWidth(1.5);
+        divider.setStyle("-fx-background-color: " + UiKit.rgba(Color.web(colors.getGrid()), 0.2) + ";");
 
         // ===== Правая панель: заголовок + редактор =====
         Label editorTitle = UiKit.label("No script selected", Color.web(colors.getGrid()), 18, true);
@@ -119,7 +119,7 @@ public class ScriptsDialog {
         runBtn.setTooltip(new Tooltip("Save and run the current script"));
 
         Label runHint = UiKit.label("Autosaves when you switch or close  ·  runs in the map after closing",
-                Color.web(colors.getGrid(), 0.58), 12, false);
+                Color.web(colors.getGrid(), 0.68), 12, false);
         HBox btnRow = new HBox(10, runHint, UiKit.spacer(), saveBtn, runBtn);
         btnRow.setAlignment(Pos.CENTER_LEFT);
         btnRow.setPadding(new Insets(4, 0, 0, 0));
@@ -168,7 +168,7 @@ public class ScriptsDialog {
             }
             if (currentScripts.isEmpty()) {
                 Label empty = UiKit.label("No scripts yet.\nRight-click here to create a new script.",
-                        Color.web(colors.getGrid(), 0.58), 13, false);
+                        Color.web(colors.getGrid(), 0.68), 13, false);
                 empty.setWrapText(true);
                 empty.setPadding(new Insets(18, 6, 6, 4));
                 listBox.getChildren().add(empty);
@@ -247,6 +247,13 @@ public class ScriptsDialog {
         refresh[0].run();
 
         Scene scene = new Scene(root, 1040, 660);
+        scene.setOnKeyPressed(ev -> {
+            if (ev.getCode() == KeyCode.ESCAPE) {
+                if (scene.getFocusOwner() instanceof TextField) return;
+                dialog.close();
+                ev.consume();
+            }
+        });
         dialog.setScene(scene);
         AudioManager.installButtonSound(scene);
 
@@ -334,6 +341,14 @@ public class ScriptsDialog {
             applyStyles(listBox, locked[0], hovered[0], colors);
             row.setCursor(javafx.scene.Cursor.DEFAULT);
         });
+        row.setOnMousePressed(e -> {
+            if (e.getButton() == MouseButton.PRIMARY && !contextMenuOpen[0]) {
+                row.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getPower()).interpolate(Color.web(colors.getBackground()), 0.85)) + ";"
+                        + "-fx-border-color: " + colors.getPower() + "; -fx-border-width: 2;"
+                        + "-fx-border-radius: 6; -fx-background-radius: 6;");
+            }
+        });
+        row.setOnMouseReleased(e -> applyStyles(listBox, locked[0], hovered[0], colors));
 
         row.setOnMouseClicked(e -> {
             if (e.getButton() == MouseButton.PRIMARY) {

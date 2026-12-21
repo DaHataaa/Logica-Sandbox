@@ -1,21 +1,25 @@
 package com.app.ui;
 
+import com.app.audio.AudioManager;
 import com.app.graphics.ColorConfig;
 import com.app.graphics.SpriteManager;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
+import javafx.scene.input.KeyCode;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
-import javafx.scene.text.Font;
-import javafx.scene.text.FontWeight;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.util.function.UnaryOperator;
 
@@ -61,9 +65,9 @@ public final class UiKit {
         VBox box = new VBox(2, t, s);
         HBox bar = new HBox(box, spacer());
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(18, 22, 14, 22));
+        bar.setPadding(new Insets(16, 22, 13, 22));
         bar.setStyle("-fx-background-color: " + colors.getBackground() + ";"
-                + "-fx-border-color: " + colors.getGrid() + "; -fx-border-width: 0 0 2 0;");
+                + "-fx-border-color: " + rgba(Color.web(colors.getGrid()), 0.22) + "; -fx-border-width: 0 0 1.5 0;");
         return bar;
     }
 
@@ -127,7 +131,7 @@ public final class UiKit {
         } else if (kind == ButtonKind.DANGER) {
             switch (st) {
                 case HOVER -> { bgColor = Color.web(colors.getPower()); border = colors.getPower(); }
-                case PRESSED -> { bgColor = Color.web(colors.getPower()); border = colors.getPower(); }
+                case PRESSED -> { bgColor = Color.web(colors.getPower()).interpolate(Color.BLACK, 0.22); border = colors.getPower(); }
                 default -> { bgColor = Color.web(colors.getBackground()); border = colors.getPower(); }
             }
             bg = "rgba(" + Math.round(bgColor.getRed() * 255) + "," + Math.round(bgColor.getGreen() * 255)
@@ -142,7 +146,7 @@ public final class UiKit {
                     + "," + Math.round(bgColor.getBlue() * 255) + "," + bgColor.getOpacity() + ")";
         }
         // Текст на заливке всегда контрастный (в тёмных паках вроде Neon фон-текст не читается на bridge/power).
-        Color preferred = kind == ButtonKind.SECONDARY && st == ButtonState.NORMAL
+        Color preferred = kind != ButtonKind.PRIMARY && st == ButtonState.NORMAL
                 ? Color.web(colors.getGrid()) : Color.web(colors.getBackground());
         Color fgColor = readableOn(bgColor, preferred, 4.6);
         String fg = toHex(fgColor);
@@ -167,8 +171,9 @@ public final class UiKit {
 
     public static TextField field(ColorConfig colors, String initial, int maxLen) {
         TextField f = new TextField(initial == null ? "" : initial);
-        styleField(f, colors, false);
-        f.focusedProperty().addListener((o, was, now) -> styleField(f, colors, now));
+        styleField(f, colors, false, false);
+        f.focusedProperty().addListener((o, was, now) -> styleField(f, colors, now, false));
+        f.hoverProperty().addListener((o, was, now) -> styleField(f, colors, f.isFocused(), now));
         if (maxLen > 0) {
             UnaryOperator<TextFormatter.Change> filter = change -> {
                 String nt = change.getControlNewText();
@@ -181,17 +186,100 @@ public final class UiKit {
     }
 
     public static void styleField(TextField f, ColorConfig colors, boolean focused) {
-        String border = focused ? colors.getSignalOn() : colors.getGrid();
+        styleField(f, colors, focused, false);
+    }
+
+    public static void styleField(TextField f, ColorConfig colors, boolean focused, boolean hover) {
+        Color ink = Color.web(colors.getGrid());
+        String border = focused ? colors.getSignalOn() : (hover ? rgba(ink, 0.72) : rgba(ink, 0.45));
         f.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 13px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + colors.getBackground() + ";"
                 + "-fx-text-fill: " + colors.getGrid() + ";"
                 + "-fx-control-inner-background: " + colors.getBackground() + ";"
                 + "-fx-highlight-fill: " + colors.getSignalOn() + ";"
                 + "-fx-highlight-text-fill: " + colors.getBackground() + ";"
-                + "-fx-prompt-text-fill: " + rgba(Color.web(colors.getGrid()), 0.42) + ";"
-                + "-fx-border-color: " + border + "; -fx-border-width: 2; -fx-border-radius: 4;"
-                + "-fx-background-radius: 4; -fx-padding: 5 8 5 8;"
+                + "-fx-prompt-text-fill: " + rgba(ink, 0.42) + ";"
+                + "-fx-border-color: " + border + "; -fx-border-width: 2; -fx-border-radius: 5;"
+                + "-fx-background-radius: 5; -fx-padding: 5 8 5 8;"
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;");
+    }
+
+    /**
+     * Единое модальное окно подтверждения/выбора в стиле приложения.
+     * Возвращает индекс выбранной кнопки или cancelIndex при ESC/закрытии.
+     */
+    public static int choiceDialog(Window owner, String title, String message,
+                                   String[] labels, ButtonKind[] kinds,
+                                   int defaultIndex, int cancelIndex, ColorConfig colors) {
+        if (labels == null || labels.length == 0) return cancelIndex;
+        if (colors == null) colors = SpriteManager.getInstance().getColors();
+        Color bg = Color.web(colors.getBackground());
+        Color grid = Color.web(colors.getGrid());
+        Color power = Color.web(colors.getPower());
+
+        Stage dlg = new Stage();
+        dlg.setTitle(title == null ? "Logica-Sandbox" : title);
+        dlg.initModality(Modality.APPLICATION_MODAL);
+        if (owner != null) dlg.initOwner(owner);
+        dlg.setResizable(false);
+
+        Region stripe = new Region();
+        stripe.setPrefHeight(4);
+        stripe.setMinHeight(4);
+        stripe.setStyle("-fx-background-color: " + colors.getSignalOn() + ";");
+
+        Label head = label(title == null ? "" : title.toUpperCase(), grid, 19, true);
+        Label body = label(message == null ? "" : message, Color.web(colors.getGrid(), 0.78), 12.5, false);
+        body.setWrapText(true);
+        body.setMaxWidth(460);
+        body.setMinHeight(Region.USE_PREF_SIZE);
+
+        final int[] result = {cancelIndex};
+        HBox buttons = new HBox(10);
+        buttons.setAlignment(Pos.CENTER_RIGHT);
+        final Button[] defaultBtn = {null};
+        for (int i = 0; i < labels.length; i++) {
+            ButtonKind kind = kinds != null && i < kinds.length ? kinds[i] : ButtonKind.SECONDARY;
+            Button b = button(labels[i], colors, kind);
+            final int idx = i;
+            b.setOnAction(e -> {
+                result[0] = idx;
+                dlg.close();
+            });
+            if (i == defaultIndex) defaultBtn[0] = b;
+            buttons.getChildren().add(b);
+        }
+
+        VBox content = new VBox(12, head, body, buttons);
+        content.setPadding(new Insets(18, 22, 18, 22));
+        content.setPrefWidth(520);
+        VBox rootBox = new VBox(stripe, content);
+        rootBox.setStyle("-fx-background-color: " + colors.getBackground() + ";");
+
+        Scene scene = new Scene(rootBox);
+        scene.setOnKeyPressed(ev -> {
+            if (ev.getCode() == KeyCode.ESCAPE) {
+                result[0] = cancelIndex;
+                dlg.close();
+                ev.consume();
+            } else if (ev.getCode() == KeyCode.ENTER && defaultBtn[0] != null && !defaultBtn[0].isDisabled()) {
+                defaultBtn[0].fire();
+                ev.consume();
+            }
+        });
+        dlg.setScene(scene);
+        try { AudioManager.installButtonSound(scene); } catch (Throwable ignored) {}
+        dlg.sizeToScene();
+        if (owner != null) {
+            dlg.setOnShown(ev -> {
+                dlg.setX(owner.getX() + (owner.getWidth() - dlg.getWidth()) / 2);
+                dlg.setY(owner.getY() + (owner.getHeight() - dlg.getHeight()) / 2);
+            });
+        } else {
+            dlg.centerOnScreen();
+        }
+        dlg.showAndWait();
+        return result[0];
     }
 
     public static String cardStyle(ColorConfig colors) {
