@@ -108,6 +108,7 @@ public final class LibraryEntry {
         switch (kind) {
             case MAP: return "MAP";
             case CIRCUIT: return "CIRCUIT";
+            case SCRIPT: return "SCRIPT";
             default: return "TEXTURE PACK";
         }
     }

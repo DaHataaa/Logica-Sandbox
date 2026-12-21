@@ -106,9 +106,11 @@ public final class LibraryIndex {
         }
 
         List<Path> packDirs = listDirs(ContentState.packsDir());
+        List<String> scriptFiles = listFiles(ContentState.scriptsDir(), ".logicscript");
 
         java.util.Set<String> claimedMaps = new java.util.HashSet<>();
         java.util.Set<String> claimedCircuits = new java.util.HashSet<>();
+        java.util.Set<String> claimedScripts = new java.util.HashSet<>();
         java.util.Set<String> claimedPacks = new java.util.HashSet<>();
 
         List<LibraryEntry> out = new ArrayList<>();
@@ -142,6 +144,7 @@ public final class LibraryIndex {
                 switch (item.kind) {
                     case MAP: claimedMaps.add(lf); break;
                     case CIRCUIT: claimedCircuits.add(lf); break;
+                    case SCRIPT: claimedScripts.add(lf); break;
                     default: claimedPacks.add(lf);
                 }
             }
@@ -159,6 +162,9 @@ public final class LibraryIndex {
                         break;
                     case CIRCUIT:
                         cd = circuitsByFile.get(localFile.toLowerCase(Locale.ROOT));
+                        size = fileSize(localPath, size);
+                        break;
+                    case SCRIPT:
                         size = fileSize(localPath, size);
                         break;
                     default:
@@ -207,6 +213,19 @@ public final class LibraryIndex {
                     LibraryEntry.Status.LOCAL, false, p, fileName,
                     fileSize(p, 0), 0, "",
                     null, d, null, null));
+        }
+        for (String f : scriptFiles) {
+            String lf = f.toLowerCase(Locale.ROOT);
+            if (claimedScripts.contains(lf)) continue;
+            Path p = ContentState.scriptsDir().resolve(f);
+            String stem = stemOf(f);
+            String description = localScriptDescription(p);
+            out.add(new LibraryEntry(
+                    null, ContentItem.Kind.SCRIPT, localKey(ContentItem.Kind.SCRIPT, f),
+                    stem, stem, description, "", Collections.emptyList(),
+                    LibraryEntry.Status.LOCAL, false, p, f,
+                    fileSize(p, 0), 0, "",
+                    null, null, null, null));
         }
         for (Path dir : packDirs) {
             String name = dir.getFileName().toString();
@@ -312,6 +331,25 @@ public final class LibraryIndex {
             out.addAll(rest);
         }
         return out;
+    }
+
+    /** Первая строка-комментарий скрипта как описание для карточки (если есть). */
+    private static String localScriptDescription(Path p) {
+        try (java.io.BufferedReader r = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+            String line;
+            int n = 0;
+            while ((line = r.readLine()) != null && n++ < 5) {
+                String s = line.trim();
+                if (s.startsWith("//")) {
+                    s = s.substring(2).trim();
+                    if (!s.isEmpty()) return s.length() > 140 ? s.substring(0, 140) : s;
+                } else if (!s.isEmpty()) {
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
     }
 
     private static long fileSize(Path p, long fallback) {

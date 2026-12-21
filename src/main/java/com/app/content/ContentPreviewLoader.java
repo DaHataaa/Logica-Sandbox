@@ -144,7 +144,8 @@ public final class ContentPreviewLoader {
      */
     public static void requestSource(ContentItem item, SourceCallback cb) {
         if (item == null || item.file == null || item.file.isEmpty()) return;
-        if (item.kind != ContentItem.Kind.MAP && item.kind != ContentItem.Kind.CIRCUIT) return;
+        if (item.kind != ContentItem.Kind.MAP && item.kind != ContentItem.Kind.CIRCUIT
+                && item.kind != ContentItem.Kind.SCRIPT) return;
         String key = sourceKey(item);
         Object parsed;
         boolean callNow = false, fail = false, pending = false;
@@ -178,7 +179,8 @@ public final class ContentPreviewLoader {
     private static void loadSource(ContentItem item, String key) {
         Path cacheFile = null;
         try {
-            String ext = item.kind == ContentItem.Kind.MAP ? ".logicmap" : ".logiccircuit";
+            String ext = item.kind == ContentItem.Kind.MAP ? ".logicmap"
+                    : item.kind == ContentItem.Kind.SCRIPT ? ".logicscript" : ".logiccircuit";
             String shaPart = item.sha256 == null ? "" : item.sha256;
             if (shaPart.length() > 12) shaPart = shaPart.substring(0, 12);
             String cacheName = "src_" + safe(item.kind.name() + "_" + item.id) + "_" + safe(shaPart) + ext;

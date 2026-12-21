@@ -175,7 +175,8 @@ public final class ContentPublisher {
                     throw new IOException("Catalog index.json is invalid.");
                 }
                 String key = kind == ContentItem.Kind.MAP ? "maps"
-                        : kind == ContentItem.Kind.CIRCUIT ? "circuits" : "texturepacks";
+                        : kind == ContentItem.Kind.CIRCUIT ? "circuits"
+                        : kind == ContentItem.Kind.SCRIPT ? "scripts" : "texturepacks";
                 JsonArray arr = rootObj.has(key) && rootObj.get(key).isJsonArray() ? rootObj.getAsJsonArray(key) : new JsonArray();
                 List<JsonObject> list = new ArrayList<>();
                 JsonObject prev = null;
@@ -201,8 +202,12 @@ public final class ContentPublisher {
                     String prevPreview = optString(prev, "preview");
                     deletePaths.add(prevPreview.isEmpty() ? "previews/texturepacks/" + dirName + ".png" : rawFromIndexPath(prevPreview));
                 } else {
-                    String prefix = kind == ContentItem.Kind.MAP ? "maps/" : "circuits/";
-                    String suffix = kind == ContentItem.Kind.MAP ? ".logicmap" : ".logiccircuit";
+                    String prefix = kind == ContentItem.Kind.MAP ? "maps/"
+                            : kind == ContentItem.Kind.CIRCUIT ? "circuits/" : "scripts/";
+                    String suffix = kind == ContentItem.Kind.MAP ? ".logicmap"
+                            : kind == ContentItem.Kind.CIRCUIT ? ".logiccircuit" : ".logicscript";
+                    String pvDir = kind == ContentItem.Kind.MAP ? "maps"
+                            : kind == ContentItem.Kind.CIRCUIT ? "circuits" : "scripts";
                     String oldRaw = rawFromIndexPath(optString(prev, "file"));
                     requireRepoPath(oldRaw, prefix, suffix);
                     String stem = stemOf(baseName(oldRaw));
@@ -210,7 +215,7 @@ public final class ContentPublisher {
                     deletePaths.add(prefix + stem + ".meta.json");
                     String prevPreview = optString(prev, "preview");
                     deletePaths.add(prevPreview.isEmpty()
-                            ? "previews/" + (kind == ContentItem.Kind.MAP ? "maps" : "circuits") + "/" + stem + ".png"
+                            ? "previews/" + pvDir + "/" + stem + ".png"
                             : rawFromIndexPath(prevPreview));
                 }
                 JsonArray sorted = new JsonArray();
@@ -256,7 +261,9 @@ public final class ContentPublisher {
                 JsonObject newTree = api.postJson(repo + "/git/trees", treeBody);
                 String newTreeSha = optString(newTree, "sha");
                 JsonObject commitBody = new JsonObject();
-                String kindLabel = kind == ContentItem.Kind.MAP ? "map" : kind == ContentItem.Kind.CIRCUIT ? "circuit" : "texture pack";
+                String kindLabel = kind == ContentItem.Kind.MAP ? "map"
+                        : kind == ContentItem.Kind.CIRCUIT ? "circuit"
+                        : kind == ContentItem.Kind.SCRIPT ? "script" : "texture pack";
                 commitBody.addProperty("message", "Remove " + kindLabel + " \"" + title + "\"");
                 commitBody.addProperty("tree", newTreeSha);
                 JsonArray parents = new JsonArray();
@@ -315,7 +322,7 @@ public final class ContentPublisher {
                     }
                 }
 
-                String indexText = "{\"schema\":1,\"maps\":[],\"circuits\":[],\"texturepacks\":[]}";
+                String indexText = "{\"schema\":1,\"maps\":[],\"circuits\":[],\"scripts\":[],\"texturepacks\":[]}";
                 if (existing.containsKey("index.json")) {
                     JsonObject blob = api.getJson(repo + "/git/blobs/" + existing.get("index.json"));
                     indexText = decodeBlobText(blob);
@@ -416,6 +423,8 @@ public final class ContentPublisher {
                 return (e.circuit != null && e.circuit.name != null && !e.circuit.name.trim().isEmpty()
                         ? "circuits/" + pyQuote(sanitizeFilename(e.circuit.name.trim()) + ".logiccircuit")
                         : "circuits/" + pyQuote(e.localFile)) + " + .meta.json + preview";
+            case SCRIPT:
+                return (e.item != null ? e.item.file : "scripts/" + pyQuote(e.localFile)) + " + .meta.json + preview";
             default:
                 int n = 0;
                 if (e.localPath != null && Files.isDirectory(e.localPath)) {
@@ -508,6 +517,9 @@ public final class ContentPublisher {
             case CIRCUIT:
                 prepareCircuit(p, entry, item, description, previewPng);
                 break;
+            case SCRIPT:
+                prepareScript(p, entry, item, description, previewPng);
+                break;
             default:
                 preparePack(p, entry, item, description, previewPng);
         }
@@ -560,13 +572,16 @@ public final class ContentPublisher {
             previewField = item.preview == null || item.preview.isEmpty()
                     ? "previews/texturepacks/" + pyQuote(dirName + ".png") : item.preview;
         } else {
-            String prefix = item.kind == ContentItem.Kind.MAP ? "maps/" : "circuits/";
-            String suffix = item.kind == ContentItem.Kind.MAP ? ".logicmap" : ".logiccircuit";
+            String prefix = item.kind == ContentItem.Kind.MAP ? "maps/"
+                    : item.kind == ContentItem.Kind.CIRCUIT ? "circuits/" : "scripts/";
+            String suffix = item.kind == ContentItem.Kind.MAP ? ".logicmap"
+                    : item.kind == ContentItem.Kind.CIRCUIT ? ".logiccircuit" : ".logicscript";
+            String pvDir = item.kind == ContentItem.Kind.MAP ? "maps"
+                    : item.kind == ContentItem.Kind.CIRCUIT ? "circuits" : "scripts";
             String oldRaw = rawFromIndexPath(item.file);
             requireRepoPath(oldRaw, prefix, suffix);
             String stem = stemOf(baseName(oldRaw));
             metaRaw = prefix + stem + ".meta.json";
-            String pvDir = item.kind == ContentItem.Kind.MAP ? "maps" : "circuits";
             previewRaw = item.preview == null || item.preview.isEmpty()
                     ? "previews/" + pvDir + "/" + stem + ".png" : rawFromIndexPath(item.preview);
             previewField = item.preview == null || item.preview.isEmpty()
@@ -778,6 +793,105 @@ public final class ContentPublisher {
         p.indexEntry = entryJ;
     }
 
+    private static void prepareScript(Prepared p, LibraryEntry entry, ContentItem item,
+                                      String description, byte[] previewPng) throws IOException {
+        Path file = entry.localPath;
+        long size = Files.size(file);
+        if (size <= 0) throw new IOException("Script file is empty.");
+        if (size > MAX_SINGLE_FILE) throw new IOException("Script file is too large.");
+        byte[] bytes = Files.readAllBytes(file);
+        for (byte b : bytes) if (b == 0) throw new IOException("Script file must be plain text.");
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
+        int lines = countScriptLines(text);
+        if (lines <= 0) throw new IOException("Script file is empty.");
+        String localName = file.getFileName().toString();
+        if (!localName.toLowerCase(Locale.ROOT).endsWith(".logicscript")) {
+            throw new IOException("Script file must have .logicscript extension.");
+        }
+        checkSafeFileName(stemOf(localName), "Script name");
+
+        String repoFileRaw;
+        String stem;
+        String fileName;
+        String id;
+        String name;
+        if (p.update) {
+            String oldRaw = rawFromIndexPath(item.file);
+            requireRepoPath(oldRaw, "scripts/", ".logicscript");
+            repoFileRaw = oldRaw;
+            fileName = baseName(oldRaw);
+            stem = stemOf(fileName);
+            id = item.id == null || item.id.isEmpty() ? stem : item.id;
+            name = item.name == null || item.name.isEmpty() ? stem : item.name;
+        } else {
+            fileName = localName;
+            stem = stemOf(fileName);
+            id = stem;
+            name = stem;
+            repoFileRaw = "scripts/" + fileName;
+        }
+        p.id = id;
+        p.name = name;
+
+        String fileField = "scripts/" + pyQuote(fileName);
+        String metaRaw = "scripts/" + stem + ".meta.json";
+        String previewRaw = "previews/scripts/" + stem + ".png";
+        String previewField = "previews/scripts/" + pyQuote(stem + ".png");
+        p.metaPath = metaRaw;
+        p.metaDescription = description;
+
+        p.blobs.add(new FileBlob(repoFileRaw, bytes));
+        p.blobs.add(new FileBlob(metaRaw, metaJson(p.title, name, description, p.author, p.tags, p.version, p.updated)));
+        p.blobs.add(new FileBlob(previewRaw, previewPng));
+        for (FileBlob fb : p.blobs) p.newPaths.add(fb.path);
+
+        if (p.update) {
+            String oldRaw = rawFromIndexPath(item.file);
+            String oldStem = stemOf(baseName(oldRaw));
+            p.managedOldPaths.add(oldRaw);
+            p.managedOldPaths.add("scripts/" + oldStem + ".meta.json");
+            if (item.preview != null && !item.preview.isEmpty()) p.managedOldPaths.add(rawFromIndexPath(item.preview));
+            else p.managedOldPaths.add("previews/scripts/" + oldStem + ".png");
+        }
+
+        JsonObject stats = new JsonObject();
+        stats.addProperty("lines", lines);
+
+        JsonObject entryJ = new JsonObject();
+        entryJ.addProperty("id", id);
+        entryJ.addProperty("name", name);
+        entryJ.addProperty("title", p.title);
+        entryJ.addProperty("description", description);
+        entryJ.addProperty("author", p.author);
+        entryJ.add("tags", strArray(p.tags));
+        entryJ.addProperty("file", fileField);
+        entryJ.addProperty("size", size);
+        entryJ.addProperty("sha256", sha256(bytes));
+        entryJ.addProperty("version", p.version);
+        entryJ.addProperty("updated", p.updated);
+        entryJ.addProperty("preview", previewField);
+        entryJ.add("stats", stats);
+        p.indexEntry = entryJ;
+    }
+
+    private static int countScriptLines(String text) {
+        if (text == null || text.isEmpty()) return 0;
+        int count = 0, n = text.length();
+        for (int i = 0; i < n; i++) {
+            char c = text.charAt(i);
+            if (c == '\r') {
+                count++;
+                if (i + 1 < n && text.charAt(i + 1) == '\n') i++;
+            } else if (c == '\n') {
+                count++;
+            }
+        }
+        char last = text.charAt(n - 1);
+        if (last != '\n' && last != '\r') count++;
+        return count;
+    }
+
     private static void preparePack(Prepared p, LibraryEntry entry, ContentItem item,
                                     String description, byte[] previewPng) throws IOException {
         Path dir = entry.localPath;
@@ -939,7 +1053,8 @@ public final class ContentPublisher {
         }
         if (optInt(rootObj, "schema", 0) != 1) throw new IOException("Unsupported catalog schema.");
         String key = p.kind == ContentItem.Kind.MAP ? "maps"
-                : p.kind == ContentItem.Kind.CIRCUIT ? "circuits" : "texturepacks";
+                : p.kind == ContentItem.Kind.CIRCUIT ? "circuits"
+                : p.kind == ContentItem.Kind.SCRIPT ? "scripts" : "texturepacks";
         JsonArray arr = rootObj.has(key) && rootObj.get(key).isJsonArray() ? rootObj.getAsJsonArray(key) : new JsonArray();
         List<JsonObject> list = new ArrayList<>();
         for (JsonElement el : arr) if (el != null && el.isJsonObject()) list.add(el.getAsJsonObject());
@@ -1048,7 +1163,8 @@ public final class ContentPublisher {
                 return "texturepacks/" + dirName + ".meta.json + index.json";
             }
             String stem = stemOf(baseName(rawFromIndexPath(it.file)));
-            String dir = it.kind == ContentItem.Kind.MAP ? "maps" : "circuits";
+            String dir = it.kind == ContentItem.Kind.MAP ? "maps"
+                    : it.kind == ContentItem.Kind.CIRCUIT ? "circuits" : "scripts";
             return dir + "/" + stem + ".meta.json + index.json";
         } catch (Exception ex) {
             return ".meta.json + index.json";
@@ -1348,7 +1464,9 @@ public final class ContentPublisher {
     }
 
     private static String commitMessage(Prepared p) {
-        String kind = p.kind == ContentItem.Kind.MAP ? "map" : p.kind == ContentItem.Kind.CIRCUIT ? "circuit" : "texture pack";
+        String kind = p.kind == ContentItem.Kind.MAP ? "map"
+                : p.kind == ContentItem.Kind.CIRCUIT ? "circuit"
+                : p.kind == ContentItem.Kind.SCRIPT ? "script" : "texture pack";
         return (p.update ? "Update " : "Add ") + kind + " \"" + p.title + "\" (v" + p.version + ")";
     }
 

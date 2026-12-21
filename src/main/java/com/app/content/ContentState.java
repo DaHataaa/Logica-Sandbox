@@ -83,6 +83,10 @@ public final class ContentState {
         return Config.getDataDir().resolve("circuits");
     }
 
+    public static Path scriptsDir() {
+        return Config.getDataDir().resolve("scripts");
+    }
+
     public static Path packsDir() {
         return Config.getDataDir().resolve("texturepacks");
     }
@@ -106,6 +110,8 @@ public final class ContentState {
                 return sanitizeFilename(item.name) + ".logicmap";
             case CIRCUIT:
                 return CircuitLibrary.fileNameFor(item.name);
+            case SCRIPT:
+                return sanitizeFilename(item.name) + ".logicscript";
             default:
                 return sanitizeFilename(item.name);
         }
@@ -115,6 +121,7 @@ public final class ContentState {
         switch (kind) {
             case MAP: return mapsDir();
             case CIRCUIT: return circuitsDir();
+            case SCRIPT: return scriptsDir();
             default: return packsDir();
         }
     }

@@ -120,6 +120,7 @@ public final class ContentInstaller {
                 }
             });
             if (item.kind == ContentItem.Kind.MAP) validateMap(temp);
+            else if (item.kind == ContentItem.Kind.SCRIPT) validateScript(temp);
             else validateCircuit(temp);
             notify(listener, 0.94, "Installing...");
             try {
@@ -143,6 +144,16 @@ public final class ContentInstaller {
         if (!head.contains("size=") || !head.contains("layers=") || !head.contains("---")) {
             throw new IOException("Downloaded map is corrupted.");
         }
+    }
+
+    private static void validateScript(Path file) throws IOException {
+        if (Files.size(file) <= 0) throw new IOException("Downloaded script is empty.");
+        byte[] bytes = Files.readAllBytes(file);
+        for (byte b : bytes) {
+            if (b == 0) throw new IOException("Downloaded script is not a text file.");
+        }
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        if (text.trim().isEmpty()) throw new IOException("Downloaded script is empty.");
     }
 
     private static void validateCircuit(Path file) throws IOException {

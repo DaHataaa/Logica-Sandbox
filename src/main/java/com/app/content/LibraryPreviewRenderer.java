@@ -106,7 +106,8 @@ public final class LibraryPreviewRenderer {
         String key = e.key + "|" + e.localPath.toAbsolutePath().normalize() + "|" + themeSignature();
         Cached c = CACHE.get(key);
         if (c != null && c.stamp == stamp) return c.image;
-        Object parsed = (e.kind == ContentItem.Kind.MAP || e.kind == ContentItem.Kind.CIRCUIT) ? localParsed(e) : null;
+        Object parsed = (e.kind == ContentItem.Kind.MAP || e.kind == ContentItem.Kind.CIRCUIT
+                || e.kind == ContentItem.Kind.SCRIPT) ? localParsed(e) : null;
         Image img = render(e, parsed);
         if (img != null) CACHE.put(key, new Cached(stamp, img));
         return img;
@@ -118,7 +119,8 @@ public final class LibraryPreviewRenderer {
      */
     public static Image getForItem(LibraryEntry e, Object parsed) {
         if (e == null || e.item == null || parsed == null) return null;
-        if (e.kind != ContentItem.Kind.MAP && e.kind != ContentItem.Kind.CIRCUIT) return null;
+        if (e.kind != ContentItem.Kind.MAP && e.kind != ContentItem.Kind.CIRCUIT
+                && e.kind != ContentItem.Kind.SCRIPT) return null;
         String key = "item|" + e.item.key() + "|" + e.item.sha256 + "|" + themeSignature();
         Cached c = CACHE.get(key);
         if (c != null) return c.image;
@@ -131,6 +133,7 @@ public final class LibraryPreviewRenderer {
     public static Object parseSource(ContentItem.Kind kind, Path file) throws Exception {
         if (kind == ContentItem.Kind.MAP) return parseMap(file);
         if (kind == ContentItem.Kind.CIRCUIT) return parseCircuit(file);
+        if (kind == ContentItem.Kind.SCRIPT) return parseScript(file);
         return null;
     }
 
@@ -186,6 +189,9 @@ public final class LibraryPreviewRenderer {
                 case CIRCUIT:
                     drawCircuit(gc, (CircuitDefinition) parsed);
                     break;
+                case SCRIPT:
+                    drawScript(gc, castLines(parsed), SpriteManager.getInstance().getColors());
+                    break;
                 default:
                     drawPack(gc, e.localPath, e.packColors, LibraryIndex.orderedSprites(e.packSprites));
             }
@@ -203,6 +209,8 @@ public final class LibraryPreviewRenderer {
                 drawMapShape(gc, (MapShape) parsed, SpriteManager.getInstance().getColors());
             } else if (e.kind == ContentItem.Kind.CIRCUIT) {
                 drawCircuit(gc, (CircuitDefinition) parsed);
+            } else if (e.kind == ContentItem.Kind.SCRIPT) {
+                drawScript(gc, castLines(parsed), SpriteManager.getInstance().getColors());
             }
         } catch (Exception ex) {
             drawErrorCard(gc, e);
@@ -233,6 +241,61 @@ public final class LibraryPreviewRenderer {
             return new com.google.gson.Gson().fromJson(reader, CircuitDefinition.class);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    // ---------------- Scripts ----------------
+
+    private static List<String> parseScript(Path p) throws Exception {
+        List<String> lines = Files.readAllLines(p, StandardCharsets.UTF_8);
+        if (lines.isEmpty()) return null;
+        return lines;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> castLines(Object parsed) {
+        return (List<String>) parsed;
+    }
+
+    /** Превью скрипта: строки кода в цветах активного текстурпака. */
+    private static void drawScript(GraphicsContext gc, List<String> lines, ColorConfig cc) {
+        Color bg = Color.web(cc.getBackground());
+        Color grid = Color.web(cc.getGrid());
+        backdrop(gc, bg, grid);
+        Color panel = bg.interpolate(grid, 0.05);
+        gc.setFill(panel);
+        gc.fillRoundRect(14, 14, W - 28, H - 28, 10, 10);
+        gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.45));
+        gc.setLineWidth(1.5);
+        gc.strokeRoundRect(14, 14, W - 28, H - 28, 10, 10);
+        if (lines == null || lines.isEmpty()) return;
+        Color codeCol = com.app.ui.UiKit.readableOn(panel, Color.web(cc.getText()), 5.0);
+        Color commentCol = com.app.ui.UiKit.readableOn(panel, grid, 4.2);
+        Color lineNoCol = com.app.ui.UiKit.readableOn(panel, grid, 3.4);
+        double fs = 14.0;
+        double lh = 18.0;
+        gc.setFont(Font.font("Monospaced", FontWeight.BOLD, fs));
+        gc.setTextBaseline(VPos.TOP);
+        int maxLines = (int) Math.floor((H - 48) / lh);
+        int start = 0;
+        // Если строк много, показываем начало скрипта без пустых ведущих строк.
+        while (start < lines.size() && lines.get(start).trim().isEmpty() && start < 3) start++;
+        int shown = 0;
+        // Отступ слева оставляет место угловой плашке LOCAL/ONLINE, которая рисуется поверх превью.
+        final double numRight = 128, codeX = 138;
+        for (int i = start; i < lines.size() && shown < maxLines; i++, shown++) {
+            String raw = lines.get(i);
+            String s = raw.length() > 58 ? raw.substring(0, 57) + "\u2026" : raw;
+            double y = 26 + shown * lh;
+            String no = String.valueOf(i + 1);
+            gc.setTextAlign(TextAlignment.RIGHT);
+            gc.setFill(lineNoCol);
+            gc.fillText(no, numRight, y);
+            gc.setTextAlign(TextAlignment.LEFT);
+            String trimmed = s.trim();
+            boolean comment = trimmed.startsWith("//");
+            gc.setFill(comment ? commentCol : codeCol);
+            gc.fillText(s, codeX, y, W - codeX - 16);
         }
     }
 

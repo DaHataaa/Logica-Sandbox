@@ -47,6 +47,7 @@ public final class ContentCatalog {
         List<ContentItem> items = new ArrayList<>();
         parseMaps(root.getAsJsonArray("maps"), items);
         parseCircuits(root.getAsJsonArray("circuits"), items);
+        parseScripts(root.getAsJsonArray("scripts"), items);
         parsePacks(root.getAsJsonArray("texturepacks"), items);
         return new ContentCatalog(items);
     }
@@ -88,6 +89,23 @@ public final class ContentCatalog {
                     optInt(st, "width", 0), optInt(st, "height", 0), optInt(st, "layers", 1),
                     optInt(st, "ports", 0), optInt(st, "inputs", 0), optInt(st, "outputs", 0),
                     optString(st, "label", ""));
+            out.add(b.build());
+        }
+    }
+
+    private static void parseScripts(JsonArray arr, List<ContentItem> out) {
+        if (arr == null) return;
+        for (JsonElement e : arr) {
+            if (e == null || !e.isJsonObject()) continue;
+            JsonObject o = e.getAsJsonObject();
+            String name = optString(o, "name", "");
+            String id = optString(o, "id", name);
+            String file = optString(o, "file", "");
+            String sha = optString(o, "sha256", "");
+            if (name.isEmpty() || file.isEmpty() || sha.isEmpty()) continue;
+            JsonObject st = obj(o, "stats");
+            ContentItem.Builder b = base(ContentItem.Kind.SCRIPT, o, id, name, file, sha);
+            b.scriptStats(optInt(st, "lines", 0));
             out.add(b.build());
         }
     }

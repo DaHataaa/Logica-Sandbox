@@ -7,7 +7,7 @@ import java.util.Map;
 
 /** Элемент каталога контента: карта, интегральная схема или текстурпак. */
 public final class ContentItem {
-    public enum Kind { MAP, CIRCUIT, TEXTUREPACK }
+    public enum Kind { MAP, CIRCUIT, SCRIPT, TEXTUREPACK }
 
     public static final class PackFile {
         public final String path;
@@ -40,6 +40,7 @@ public final class ContentItem {
     public final int width, height, layers, ports, inputs, outputs;
     public final int logicGates, approxTransistors, arrows, pegs, powers, texts, totalBlocks;
     public final String label;
+    public final int lines;
 
     // texturepack
     public final List<PackFile> files;
@@ -75,6 +76,7 @@ public final class ContentItem {
         this.texts = b.texts;
         this.totalBlocks = b.totalBlocks;
         this.label = b.label;
+        this.lines = b.lines;
         this.files = b.files;
         this.colors = b.colors;
         this.sprites = b.sprites;
@@ -88,6 +90,7 @@ public final class ContentItem {
         switch (kind) {
             case MAP: return "MAP";
             case CIRCUIT: return "CIRCUIT";
+            case SCRIPT: return "SCRIPT";
             default: return "TEXTURE PACK";
         }
     }
@@ -96,6 +99,7 @@ public final class ContentItem {
         switch (kind) {
             case MAP: return "M";
             case CIRCUIT: return "C";
+            case SCRIPT: return "S";
             default: return "T";
         }
     }
@@ -112,6 +116,7 @@ public final class ContentItem {
         int version = 1;
         int width, height, layers, ports, inputs, outputs;
         int logicGates, approxTransistors, arrows, pegs, powers, texts, totalBlocks;
+        int lines;
         List<PackFile> files = new ArrayList<>();
         Map<String, String> colors = new LinkedHashMap<>();
         List<String> sprites = new ArrayList<>();
@@ -138,6 +143,9 @@ public final class ContentItem {
         public Builder circuitStats(int w, int h, int layers, int ports, int in, int out, String label) {
             this.width = w; this.height = h; this.layers = layers; this.ports = ports;
             this.inputs = in; this.outputs = out; this.label = label == null ? "" : label; return this;
+        }
+        public Builder scriptStats(int lines) {
+            this.lines = lines; return this;
         }
         public Builder files(List<PackFile> v) { this.files = v; return this; }
         public Builder colors(Map<String, String> v) { this.colors = v; return this; }

@@ -48,7 +48,13 @@ public class ScriptsDialog {
     private static final int MAX_NAME_LEN = 48;
 
     public static void show(Stage owner, OnRun onRun) {
-        ColorConfig colors = SpriteManager.getInstance().getColors();
+        show(owner, onRun, null);
+    }
+
+    /** Вариант с предварительно выбранным скриптом (из хаба). */
+    public static void show(Stage owner, OnRun onRun, String initialScriptName) {
+        ColorConfig uiColors = UiKit.uiColors();
+        ColorConfig colors = uiColors != null ? uiColors : SpriteManager.getInstance().getColors();
         final boolean[] contextMenuOpen = {false};
 
         Stage dialog = new Stage();
@@ -229,6 +235,15 @@ public class ScriptsDialog {
             if (onRun != null) onRun.run(code, delay);
         });
 
+        if (initialScriptName != null && !initialScriptName.isEmpty()) {
+            for (Script s : ScriptManager.loadAll()) {
+                if (s.getName().equalsIgnoreCase(initialScriptName)) {
+                    locked[0] = s;
+                    hovered[0] = s;
+                    break;
+                }
+            }
+        }
         refresh[0].run();
 
         Scene scene = new Scene(root, 1040, 660);

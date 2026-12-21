@@ -23,6 +23,7 @@ import com.app.graphics.SpriteManager;
 import com.app.ui.CircuitLibraryDialog;
 import com.app.ui.ContextMenuPopup;
 import com.app.ui.HelpDialog;
+import com.app.ui.ScriptsDialog;
 import com.app.ui.UiKit;
 import com.app.ui.UpdateDialog;
 import com.app.update.UpdateInfo;
@@ -94,7 +95,7 @@ import java.util.Map;
 public class HubState implements State {
     public enum Area {
         LIBRARY("MY LIBRARY", "Local files and catalog copies on this PC"),
-        ONLINE("ONLINE", "Maps, circuits and texture packs from the online catalog"),
+        ONLINE("ONLINE", "Maps, circuits, scripts and texture packs from the online catalog"),
         UPDATES("UPDATES", "Installed items with a newer version in the catalog");
 
         final String title;
@@ -120,7 +121,7 @@ public class HubState implements State {
     }
 
     public enum KindFilter {
-        ALL("ALL"), MAPS("MAPS"), CIRCUITS("CIRCUITS"), PACKS("TEXTURE PACKS");
+        ALL("ALL"), MAPS("MAPS"), CIRCUITS("CIRCUITS"), SCRIPTS("SCRIPTS"), PACKS("TEXTURE PACKS");
 
         final String label;
 
@@ -596,7 +597,7 @@ public class HubState implements State {
 
     private VBox buildLibrarySidebar() {
         VBox side = sidebarBase();
-        addBrand(side, "LIBRARY", "Maps, circuits & texture packs — local and online");
+        addBrand(side, "LIBRARY", "Maps, circuits, scripts & texture packs — local and online");
 
         side.getChildren().add(sectionCaption("BROWSE"));
         VBox nav = new VBox(4);
@@ -962,6 +963,7 @@ public class HubState implements State {
         switch (k) {
             case MAPS: return e.kind == ContentItem.Kind.MAP;
             case CIRCUITS: return e.kind == ContentItem.Kind.CIRCUIT;
+            case SCRIPTS: return e.kind == ContentItem.Kind.SCRIPT;
             case PACKS: return e.kind == ContentItem.Kind.TEXTUREPACK;
             default: return true;
         }
@@ -1448,6 +1450,8 @@ public class HubState implements State {
                 return new PrimaryAction("PLAY", false, blocked, () -> playMap(e));
             case CIRCUIT:
                 return new PrimaryAction("OPEN", false, blocked, () -> openCircuitEditor(e));
+            case SCRIPT:
+                return new PrimaryAction("OPEN", false, blocked, () -> openScriptEditor(e));
             default:
                 if (e.isActiveTexturepack(config.getCurrentTexturepack())) {
                     return new PrimaryAction("ACTIVE", false, true, null);
@@ -1586,6 +1590,17 @@ public class HubState implements State {
             items.add(new ContextMenuPopup.Item("RENAME", () -> startRename(e)));
             items.add(new ContextMenuPopup.Item("DUPLICATE", () -> duplicateCircuit(e)));
             items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteEntry(e)));
+        } else if (e.kind == ContentItem.Kind.SCRIPT && e.isLocal()) {
+            items.add(new ContextMenuPopup.Item("OPEN SCRIPT", () -> openScriptEditor(e)));
+            if (e.item != null) {
+                items.add(new ContextMenuPopup.Item("RESET TO REPOSITORY", () -> requestReset(e)));
+                if (e.status == LibraryEntry.Status.LOCAL) {
+                    items.add(new ContextMenuPopup.Item("REPLACE WITH REPOSITORY", () -> requestDownload(e)));
+                }
+            }
+            boolean linked = e.item != null;
+            items.add(ContextMenuPopup.Item.confirm(linked ? "REMOVE LOCAL COPY" : "DELETE",
+                    linked ? "CONFIRM REMOVE?" : "CONFIRM DELETE?", () -> deleteEntry(e)));
         } else {
             if (pa.run != null && !pa.disabled) items.add(new ContextMenuPopup.Item(pa.label, pa.run));
             if (e.isLocal() && e.item != null) {
@@ -1621,6 +1636,7 @@ public class HubState implements State {
             case MAP: return "Local map — not published to the catalog";
             case CIRCUIT: return e.circuit != null && e.circuit.description != null && !e.circuit.description.trim().isEmpty()
                     ? clip(e.circuit.description, 132) : "Local integrated circuit";
+            case SCRIPT: return "Local script — not published to the catalog";
             default: return "Local texture pack";
         }
     }
@@ -1657,6 +1673,7 @@ public class HubState implements State {
         switch (kind) {
             case MAP: return bridge;
             case CIRCUIT: return signal;
+            case SCRIPT: return Color.web(colors.getNot());
             default: return power;
         }
     }
@@ -1697,6 +1714,31 @@ public class HubState implements State {
         }
     }
 
+    private int scriptLines(LibraryEntry e) {
+        if (e == null || e.kind != ContentItem.Kind.SCRIPT) return 0;
+        if (e.item != null && e.item.lines > 0) return e.item.lines;
+        if (e.localPath != null && Files.isRegularFile(e.localPath)) {
+            try {
+                String text = Files.readString(e.localPath, java.nio.charset.StandardCharsets.UTF_8);
+                if (!text.isEmpty() && text.charAt(0) == '\uFEFF') text = text.substring(1);
+                int count = 0, n = text.length();
+                for (int i = 0; i < n; i++) {
+                    char c = text.charAt(i);
+                    if (c == '\r') {
+                        count++;
+                        if (i + 1 < n && text.charAt(i + 1) == '\n') i++;
+                    } else if (c == '\n') {
+                        count++;
+                    }
+                }
+                if (n > 0 && text.charAt(n - 1) != '\n' && text.charAt(n - 1) != '\r') count++;
+                return count;
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
+
     private String statsLine(LibraryEntry e) {
         if (e.kind == ContentItem.Kind.MAP) {
             if (e.mapStats != null) {
@@ -1723,6 +1765,10 @@ public class HubState implements State {
             }
             return "Circuit";
         }
+        if (e.kind == ContentItem.Kind.SCRIPT) {
+            int lines = scriptLines(e);
+            return (lines > 0 ? lines + " lines \u00B7 " : "") + "Logica script";
+        }
         int files = e.item != null ? e.item.files.size() : 0;
         int sprites = e.packSprites.size();
         int colorsN = 0;
@@ -1748,7 +1794,8 @@ public class HubState implements State {
             drawPreviewImage(gc, local, w, h);
         } else {
             ContentItem item = e.item;
-            boolean drawable = e.kind == ContentItem.Kind.MAP || e.kind == ContentItem.Kind.CIRCUIT;
+            boolean drawable = e.kind == ContentItem.Kind.MAP || e.kind == ContentItem.Kind.CIRCUIT
+                || e.kind == ContentItem.Kind.SCRIPT;
             if (item != null && drawable) {
                 // Карты и схемы каталога (даже без локальной копии) рисуем текущей палитрой из исходника;
                 // пока он грузится или недоступен — показываем сохранённую PNG-миниатюру каталога.
@@ -2140,6 +2187,10 @@ public class HubState implements State {
                 boolean armed = e.key.equals(deleteArmedKey);
                 extra.getChildren().add(smallAction(armed ? (linked ? "CONFIRM REMOVE?" : "CONFIRM DELETE?") : (linked ? "REMOVE LOCAL COPY" : "DELETE"),
                         armed, () -> confirmOrRunDelete(e)));
+            } else if (e.kind == ContentItem.Kind.SCRIPT) {
+                boolean armed = e.key.equals(deleteArmedKey);
+                extra.getChildren().add(smallAction(armed ? (linked ? "CONFIRM REMOVE?" : "CONFIRM DELETE?") : (linked ? "REMOVE LOCAL COPY" : "DELETE"),
+                        armed, () -> confirmOrRunDelete(e)));
             }
             if (e.item != null) {
                 boolean armed = e.key.equals(resetArmedKey);
@@ -2168,6 +2219,7 @@ public class HubState implements State {
         String label = pa.label;
         if (e.isLocal()) {
             if ("OPEN".equals(label) && e.kind == ContentItem.Kind.CIRCUIT) label = "OPEN IN EDITOR";
+            else if ("OPEN".equals(label) && e.kind == ContentItem.Kind.SCRIPT) label = "OPEN SCRIPT";
             else if ("PLAY".equals(label) && e.kind == ContentItem.Kind.MAP) label = "PLAY MAP";
             else if ("APPLY".equals(label) && e.kind == ContentItem.Kind.TEXTUREPACK) label = "APPLY TEXTURE PACK";
             else if ("ACTIVE".equals(label) && e.kind == ContentItem.Kind.TEXTUREPACK) label = "ACTIVE TEXTURE PACK";
@@ -3091,7 +3143,9 @@ public class HubState implements State {
     private String fileInfoText(LibraryEntry e) {
         String size = sizeText(e.size);
         if (e.isLocal()) {
-            String dir = e.kind == ContentItem.Kind.MAP ? "maps/" : e.kind == ContentItem.Kind.CIRCUIT ? "circuits/" : "texturepacks/";
+            String dir = e.kind == ContentItem.Kind.MAP ? "maps/"
+                    : e.kind == ContentItem.Kind.CIRCUIT ? "circuits/"
+                    : e.kind == ContentItem.Kind.SCRIPT ? "scripts/" : "texturepacks/";
             StringBuilder s = new StringBuilder();
             s.append("data/").append(dir).append(e.localFile).append("  \u00B7  ").append(size);
             if (e.localModified || e.status == LibraryEntry.Status.INSTALLED_MODIFIED) s.append("  \u00B7  modified locally");
@@ -3206,6 +3260,10 @@ public class HubState implements State {
                 if (it.label != null && !it.label.isEmpty()) g.add("Label", it.label);
                 g.add("File size", sizeText(e.size));
             }
+        } else if (e.kind == ContentItem.Kind.SCRIPT) {
+            g.add("Lines", String.valueOf(scriptLines(e)));
+            g.add("File size", sizeText(e.size));
+            if (e.item != null) g.add("Version", "v" + e.item.version);
         }
         return g;
     }
@@ -3345,6 +3403,17 @@ public class HubState implements State {
     private void playMapStem(String stem) {
         if (stem == null || stem.isEmpty()) return;
         nextState = new MainState(stem);
+    }
+
+    private void openScriptEditor(LibraryEntry e) {
+        if (e == null || e.kind != ContentItem.Kind.SCRIPT || !e.isLocal() || busyKey != null || publishBusy) return;
+        Window w = window();
+        Stage owner = w instanceof Stage ? (Stage) w : null;
+        String scriptName = e.localStem();
+        String title = e.displayTitle();
+        ScriptsDialog.show(owner, (code, delaySeconds) ->
+                setNotice("Scripts run inside a map — open a map and press F2 to run \"" + title + "\"", false), scriptName);
+        if (mode == Mode.LIBRARY) reloadIndex(e.key);
     }
 
     private void openCircuitEditor(LibraryEntry e) {
@@ -3522,6 +3591,12 @@ public class HubState implements State {
         } else if (e.kind == ContentItem.Kind.CIRCUIT) {
             ok = e.circuit != null ? CircuitLibrary.delete(e.circuit.id)
                     : CircuitLibrary.delete(LibraryIndex.stemOf(e.localFile));
+        } else if (e.kind == ContentItem.Kind.SCRIPT) {
+            try {
+                ok = e.localPath != null && Files.deleteIfExists(e.localPath);
+            } catch (Exception ex) {
+                ok = false;
+            }
         } else {
             ok = false;
         }
