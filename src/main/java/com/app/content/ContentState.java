@@ -234,15 +234,19 @@ public final class ContentState {
         return removed;
     }
 
+    /** Есть ли подписка (запись реестра) на элемент каталога. */
+    public synchronized boolean isSubscribed(ContentItem item) {
+        load();
+        return item != null && entries.containsKey(item.key());
+    }
+
+    /** Локальная копия подписанного элемента. Неподписанные локальные файлы сюда не привязываются. */
     public synchronized Path localPathFor(ContentItem item) {
         load();
         Entry e = entries.get(item.key());
-        if (e != null && e.localFile != null && !e.localFile.isEmpty()) {
-            Path p = pathFor(item.kind, e.localFile);
-            if (Files.exists(p)) return p;
-        }
-        Path fallback = pathFor(item.kind, defaultLocalFile(item));
-        return Files.exists(fallback) ? fallback : null;
+        if (e == null || e.localFile == null || e.localFile.isEmpty()) return null;
+        Path p = pathFor(item.kind, e.localFile);
+        return Files.exists(p) ? p : null;
     }
 
     public synchronized String localFileFor(ContentItem item) {
@@ -253,22 +257,13 @@ public final class ContentState {
     public synchronized Status status(ContentItem item) {
         load();
         Entry e = entries.get(item.key());
-        if (e != null) {
-            Path local = pathFor(item.kind, e.localFile);
-            if (Files.exists(local)) {
-                if (item.sha256 != null && !item.sha256.equalsIgnoreCase(e.sha256)) {
-                    return Status.UPDATE;
-                }
-                return Status.INSTALLED;
-            }
+        if (e == null || e.localFile == null || e.localFile.isEmpty()) return Status.NOT_INSTALLED;
+        Path local = pathFor(item.kind, e.localFile);
+        if (!Files.exists(local)) return Status.NOT_INSTALLED;
+        if (item.sha256 != null && !item.sha256.equalsIgnoreCase(e.sha256)) {
+            return Status.UPDATE;
         }
-        Path local = pathFor(item.kind, defaultLocalFile(item));
-        if (Files.exists(local)) {
-            String sha = localSha(item.kind, local);
-            if (item.sha256 != null && item.sha256.equalsIgnoreCase(sha)) return Status.INSTALLED;
-            return Status.LOCAL;
-        }
-        return Status.NOT_INSTALLED;
+        return Status.INSTALLED;
     }
 
     public synchronized boolean isLocallyModified(ContentItem item) {

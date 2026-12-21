@@ -4,7 +4,7 @@ package com.app;
  * Версия приложения. Должна совпадать с pom.xml, README и manifest при релизе.
  */
 public final class AppVersion {
-    public static final String VERSION = "2.6.1";
+    public static final String VERSION = "2.7.0";
 
     private AppVersion() {
     }

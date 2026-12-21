@@ -53,7 +53,18 @@ public final class ContentInstaller {
     private ContentInstaller() {
     }
 
+    /** Скачать и подписаться: локальная копия привязывается к каталогу и получает обновления. */
     public static Result install(ContentItem item, ConflictPolicy policy, ProgressListener listener) throws Exception {
+        return installInternal(item, policy, listener, true);
+    }
+
+    /** Скачать только локальную копию: файл сохраняется в data/, но не привязывается к каталогу. */
+    public static Result installLocal(ContentItem item, ConflictPolicy policy, ProgressListener listener) throws Exception {
+        return installInternal(item, policy, listener, false);
+    }
+
+    private static Result installInternal(ContentItem item, ConflictPolicy policy, ProgressListener listener,
+                                          boolean subscribe) throws Exception {
         if (item == null) throw new IOException("No item selected.");
         ConflictPolicy pol = policy == null ? ConflictPolicy.REPLACE : policy;
         ContentState state = ContentState.get();
@@ -61,11 +72,14 @@ public final class ContentInstaller {
         if (conflict.alreadyInstalled && !conflict.conflict) {
             String lf = conflict.existingLocalFile.isEmpty()
                     ? ContentState.defaultLocalFile(item) : conflict.existingLocalFile;
-            if (!lf.equalsIgnoreCase(conflict.existingLocalFile) || state.entryFor(item) == null
-                    || !item.sha256.equalsIgnoreCase(state.entryFor(item).sha256)) {
-                state.markInstalled(item, lf);
+            if (subscribe) {
+                if (!lf.equalsIgnoreCase(conflict.existingLocalFile) || state.entryFor(item) == null
+                        || !item.sha256.equalsIgnoreCase(state.entryFor(item).sha256)) {
+                    state.markInstalled(item, lf);
+                }
+                return new Result(lf, "Already subscribed.");
             }
-            return new Result(lf, "Already installed.");
+            return new Result(lf, "Local copy already exists.");
         }
         String base = conflict.existingLocalFile.isEmpty()
                 ? ContentState.defaultLocalFile(item) : conflict.existingLocalFile;
@@ -78,9 +92,9 @@ public final class ContentInstaller {
 
         notify(listener, 0.0, "Starting...");
         installTarget(item, targetFile, listener);
-        state.markInstalled(item, targetFile);
+        if (subscribe) state.markInstalled(item, targetFile);
         notify(listener, 1.0, "Installed");
-        return new Result(targetFile, "Installed " + item.displayTitle());
+        return new Result(targetFile, (subscribe ? "Subscribed to " : "Downloaded ") + item.displayTitle());
     }
 
     /** Принудительно заменяет локальную копию версией из каталога (сброс локальных изменений). */
