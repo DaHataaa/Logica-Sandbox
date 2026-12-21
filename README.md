@@ -28,6 +28,7 @@
 - **Комфортный редактор** — выделение, буфер обмена, Undo/Redo, повороты, отражения
 - **Кастомизация** — текстурпаки, цвета и звуки в `data/`
 - **Обновления** — тихая проверка новых релизов на GitHub и установка по кнопке с сохранением карт и схем
+- **Content Library** — каталог карт, схем и текстурпаков из отдельного репозитория: просмотр, скачивание и обновление
 
 ---
 
@@ -36,7 +37,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.1.5.zip`.
+2. Распакуй `Logica-Sandbox-2.2.0.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -56,7 +57,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.1.5.jar
+# → target/Logica-Sandbox-2.2.0.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -322,13 +323,19 @@ Logica-Sandbox/
 
 ---
 
+## Content Library
+
+В приложении есть менеджер загрузок: кнопка **CONTENT LIBRARY** в главном меню, **GET MORE CIRCUITS** в библиотеке схем и **GET MORE PACKS** на экране текстурпаков. Каталог карт, схем и текстурпаков живёт в отдельном репозитории [DaHataaa/Logica-Sandbox-Content](https://github.com/DaHataaa/Logica-Sandbox-Content): приложение читает `index.json`, проверяет SHA-256, сохраняет карты в `data/maps/`, схемы в `data/circuits/`, паки в `data/texturepacks/` и не перезаписывает пользовательские файлы без подтверждения. Без сети используется кэш `data/content-cache/index.json`.
+
+---
+
 ## Сборка
 
 ### Jar через Maven
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.1.5.jar
+# → target/Logica-Sandbox-2.2.0.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -371,14 +378,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.1.5.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.2.0.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.1.5 `
+  --app-version 2.2.0 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.1.5.jar `
+  --main-jar Logica-Sandbox-2.2.0.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

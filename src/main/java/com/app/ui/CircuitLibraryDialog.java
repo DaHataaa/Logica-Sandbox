@@ -423,14 +423,46 @@ public class CircuitLibraryDialog {
             }
         });
 
-        Label hint = UiKit.label("Right-click — actions\nDouble-click — place",
+        Button getMoreBtn = UiKit.smallButton("GET MORE CIRCUITS", colors, UiKit.ButtonKind.SECONDARY);
+        getMoreBtn.setMaxWidth(Double.MAX_VALUE);
+        getMoreBtn.setTooltip(new Tooltip("Browse and download circuits from the content repository"));
+        getMoreBtn.setOnAction(e -> inViewMode(this::openContentManagerForCircuits));
+
+        Label hint = UiKit.label("Right-click - actions\nDouble-click - place",
                 Color.web(colors.getGrid(), 0.58), 11, false);
         hint.setWrapText(true);
         hint.setLineSpacing(2);
         hint.setPadding(new Insets(2, 2, 0, 2));
 
-        left.getChildren().addAll(searchField, listScroll, hint);
+        left.getChildren().addAll(searchField, getMoreBtn, listScroll, hint);
         return left;
+    }
+
+    private void openContentManagerForCircuits() {
+        ContentManagerDialog.Result res = ContentManagerDialog.show(stage, ContentManagerDialog.Filter.CIRCUITS);
+        if (res == null) return;
+        library.clear();
+        library.addAll(CircuitLibrary.loadAll());
+        CircuitDefinition keep = null;
+        if (res.lastInstalled != null && res.lastInstalled.kind == com.app.content.ContentItem.Kind.CIRCUIT) {
+            for (CircuitDefinition d : library) {
+                if (d.name != null && d.name.equalsIgnoreCase(res.lastInstalled.name)) { keep = d; break; }
+            }
+        }
+        if (keep == null && selected != null) {
+            for (CircuitDefinition d : library) {
+                if (d.id != null && d.id.equals(selected.id)) { keep = d; break; }
+            }
+        }
+        selected = keep != null ? keep : (library.isEmpty() ? null : library.get(0));
+        refreshViewTexts();
+        refreshList();
+        redrawPreview();
+        redrawOverlay();
+        if (res.installedAny && res.lastInstalled != null
+                && res.lastInstalled.kind == com.app.content.ContentItem.Kind.CIRCUIT) {
+            setStatus("Installed \"" + res.lastInstalled.displayTitle() + "\" from Content Library.", false);
+        }
     }
 
     private void showLibraryEmptyMenu(double screenX, double screenY) {

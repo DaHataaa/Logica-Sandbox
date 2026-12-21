@@ -5,6 +5,8 @@ import com.app.graphics.ColorConfig;
 import com.app.graphics.SpriteLoader;
 import com.app.graphics.Sprite;
 import com.app.graphics.MenuBackgroundRenderer;
+import com.app.ui.ContentManagerDialog;
+import com.app.ui.UiKit;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ScrollPane;
@@ -66,6 +68,11 @@ public class TexturepackState implements State {
         backBtn.getStyleClass().add("button");
         backBtn.setOnAction(e -> backToMenu());
 
+        Button getMoreBtn = UiKit.smallButton("GET MORE PACKS", currentColors, UiKit.ButtonKind.SECONDARY);
+        getMoreBtn.setOnAction(e -> openContentManager());
+        HBox bottomRow = new HBox(10, backBtn, getMoreBtn);
+        bottomRow.setAlignment(Pos.CENTER);
+
         texpacksContainer = new VBox(15);
         texpacksContainer.setAlignment(Pos.TOP_CENTER);
 
@@ -75,7 +82,7 @@ public class TexturepackState implements State {
         scrollPane.setPrefWidth(900);
         scrollPane.setPrefHeight(850);
 
-        centerPanel.getChildren().addAll(title, scrollPane, backBtn);
+        centerPanel.getChildren().addAll(title, scrollPane, bottomRow);
 
         backgroundCanvas = new Canvas();
         StackPane stack = new StackPane(backgroundCanvas, centerPanel);
@@ -369,6 +376,20 @@ public class TexturepackState implements State {
         com.app.StyleManager.refresh(root.getScene());
 
         System.out.println("Switched to texpack: " + texpackName);
+    }
+
+    private void openContentManager() {
+        javafx.stage.Window owner = root.getScene() == null ? null : root.getScene().getWindow();
+        ContentManagerDialog.Result res = ContentManagerDialog.show(owner, ContentManagerDialog.Filter.PACKS);
+        if (res == null) return;
+        if (res.texturepackChanged) {
+            nextState = new TexturepackState();
+            return;
+        }
+        if (res.installedAny) {
+            currentTexpack = spriteManager.getCurrentTexturepack();
+            createTexpacksList();
+        }
     }
 
     private void backToMenu() {

@@ -5,6 +5,8 @@ import com.app.core.MapManager;
 import com.app.core.World;
 import com.app.graphics.SpriteManager;
 import com.app.graphics.ColorConfig;
+import com.app.StyleManager;
+import com.app.ui.ContentManagerDialog;
 import com.app.ui.ContextMenuPopup;
 import com.app.ui.HelpDialog;
 import com.app.ui.UiKit;
@@ -51,6 +53,7 @@ public class MenuState implements State {
 
     private boolean contextMenuOpen = false;
     private Button updateBtn;
+    private Button contentBtn;
     private final Runnable updateListener = this::refreshUpdateButton;
 
     public MenuState() {
@@ -123,8 +126,14 @@ public class MenuState implements State {
             UpdateDialog.show(owner, info);
         });
 
+        contentBtn = UiKit.smallButton("CONTENT LIBRARY", colors, UiKit.ButtonKind.SECONDARY);
+        contentBtn.setTooltip(new Tooltip("Browse and download maps, circuits and texture packs"));
+        contentBtn.setOnAction(e -> openContentLibrary());
+
         Canvas bgCanvas = new Canvas();
-        StackPane stack = new StackPane(bgCanvas, centerPanel, updateBtn);
+        StackPane stack = new StackPane(bgCanvas, centerPanel, contentBtn, updateBtn);
+        StackPane.setAlignment(contentBtn, Pos.TOP_LEFT);
+        StackPane.setMargin(contentBtn, new Insets(16, 0, 0, 18));
         StackPane.setAlignment(updateBtn, Pos.BOTTOM_RIGHT);
         StackPane.setMargin(updateBtn, new Insets(0, 18, 14, 0));
         bgCanvas.widthProperty().bind(stack.widthProperty());
@@ -135,6 +144,24 @@ public class MenuState implements State {
 
         refreshMapsList();
         refreshUpdateButton();
+    }
+
+    private void openContentLibrary() {
+        Window owner = root.getScene() == null ? null : root.getScene().getWindow();
+        ContentManagerDialog.Result res = ContentManagerDialog.show(owner, ContentManagerDialog.Filter.ALL);
+        if (res == null) return;
+        if (res.openMap != null && !res.openMap.isEmpty()) {
+            loadMap(res.openMap);
+            return;
+        }
+        if (res.texturepackChanged) {
+            if (owner != null && owner.getScene() != null) {
+                StyleManager.refresh(owner.getScene());
+            }
+            nextState = new MenuState();
+            return;
+        }
+        if (res.installedAny) refreshMapsList();
     }
 
     private void refreshUpdateButton() {
