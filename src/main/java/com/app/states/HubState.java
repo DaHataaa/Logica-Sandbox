@@ -157,6 +157,7 @@ public class HubState implements State {
     private SettingsSection settingsSection = SettingsSection.ALL;
 
     // ===== Палитра (обновляется при смене текстурпака) =====
+    private ColorConfig rawColors;
     private ColorConfig colors;
     private Color bg, grid, signal, power, peg, bridge;
 
@@ -294,7 +295,9 @@ public class HubState implements State {
     // ============================================================
 
     private void initColors() {
-        colors = SpriteManager.getInstance().getColors();
+        rawColors = SpriteManager.getInstance().getColors();
+        colors = UiKit.uiColors();
+        if (colors == null) colors = rawColors;
         bg = Color.web(colors.getBackground());
         grid = Color.web(colors.getGrid());
         signal = Color.web(colors.getSignalOn());
@@ -526,7 +529,7 @@ public class HubState implements State {
         String fgCol;
         if (active) {
             bgCol = UiKit.toHex(bridge);
-            fgCol = UiKit.toHex(bg);
+            fgCol = UiKit.toHex(contrastOn(bridge));
         } else if (hover) {
             bgCol = UiKit.toHex(soft(grid, 0.88));
             fgCol = UiKit.toHex(grid);
@@ -549,7 +552,7 @@ public class HubState implements State {
             if (box.getChildren().size() >= 3 && box.getChildren().get(2) instanceof Label) {
                 Label count = (Label) box.getChildren().get(2);
                 count.setStyle(UiKit.fontCss(11, true) + "-fx-text-fill: "
-                        + (active ? UiKit.rgba(bg, 0.82) : UiKit.rgba(grid, 0.6)) + ";");
+                        + (active ? UiKit.rgba(contrastOn(bridge), 0.82) : UiKit.rgba(grid, 0.6)) + ";");
             }
         }
     }
@@ -597,11 +600,18 @@ public class HubState implements State {
         adminNavBtn.setFocusTraversable(false);
         adminNavBtn.setTooltip(new Tooltip("Enter the admin code to publish local items to the repository"));
         adminNavBtn.setOnAction(e -> openAdminPanel());
-        adminNavBtn.setOnMouseEntered(e -> { if (!adminPanelOpen) applyNavStyle(adminNavBtn, false, true); });
-        adminNavBtn.setOnMouseExited(e -> { if (!adminPanelOpen) applyNavStyle(adminNavBtn, false, false); });
+        adminNavBtn.setOnMouseEntered(e -> { if (!isAdminNavActive()) applyNavStyle(adminNavBtn, false, true); });
+        adminNavBtn.setOnMouseExited(e -> { if (!isAdminNavActive()) applyNavStyle(adminNavBtn, false, false); });
         VBox publishBox = new VBox(4, adminNavBtn);
         publishBox.setPadding(new Insets(4, 0, 10, 0));
         side.getChildren().add(publishBox);
+
+        side.getChildren().add(sectionCaption("MARKS"));
+        VBox legend = new VBox(6);
+        legend.getChildren().add(originLegendRow("LOCAL", bridge, "on this PC"));
+        legend.getChildren().add(originLegendRow("ONLINE", peg, "catalog"));
+        legend.setPadding(new Insets(4, 0, 10, 2));
+        side.getChildren().add(legend);
 
         Region grow = new Region();
         VBox.setVgrow(grow, Priority.ALWAYS);
@@ -661,6 +671,21 @@ public class HubState implements State {
         return side;
     }
 
+    private static Color contrastOn(Color fill) {
+        return UiKit.contrastOn(fill);
+    }
+
+    private HBox originLegendRow(String text, Color fill, String caption) {
+        Label pill = new Label(text);
+        pill.setStyle(UiKit.fontCss(9.5, true) + "-fx-text-fill: " + UiKit.toHex(contrastOn(fill)) + ";"
+                + "-fx-background-color: " + UiKit.toHex(fill) + ";"
+                + "-fx-background-radius: 4; -fx-padding: 2 6 2 6;");
+        Label cap = UiKit.label(caption, Color.web(colors.getGrid(), 0.64), 11, false);
+        HBox row = new HBox(7, pill, cap);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
+    }
+
     private Button areaButton(Area a) {
         Label count = UiKit.label("0", Color.web(colors.getGrid(), 0.6), 11, true);
         HBox box = navContent(a == Area.ALL ? "All items" : a == Area.LIBRARY ? "My library" : "Updates", count);
@@ -672,7 +697,8 @@ public class HubState implements State {
         b.setAlignment(Pos.CENTER_LEFT);
         b.setFocusTraversable(false);
         b.setOnAction(e -> {
-            if (area == a && !newMapForm && renameKey == null && !adminPanelOpen) return;
+            if (publishBusy || adminBusy) return;
+            if (area == a && !isPanelOpen()) return;
             area = a;
             newMapForm = false;
             renameKey = null;
@@ -680,18 +706,30 @@ public class HubState implements State {
             setNotice("", false);
             onFilterChanged();
         });
-        b.setOnMouseEntered(e -> { if (area != a) applyNavStyle(b, false, true); });
-        b.setOnMouseExited(e -> { if (area != a) applyNavStyle(b, false, false); });
+        b.setOnMouseEntered(e -> { if (!(a == area && !isPanelOpen())) applyNavStyle(b, false, true); });
+        b.setOnMouseExited(e -> { if (!(a == area && !isPanelOpen())) applyNavStyle(b, false, false); });
         areaButtons.put(a, b);
         areaCounts.put(a, count);
         return b;
     }
 
+    /** Открыта ли правая панель-форма (админ, публикация, новая карта, переименование). */
+    private boolean isPanelOpen() {
+        return adminPanelOpen || publishKey != null || newMapForm || renameKey != null;
+    }
+
+    private boolean isAdminNavActive() {
+        return adminPanelOpen || publishKey != null;
+    }
+
     private void styleAreaButtons() {
+        boolean areaActive = !isPanelOpen();
         for (Area a : Area.values()) {
             Button b = areaButtons.get(a);
-            if (b != null) applyNavStyle(b, a == area, false);
+            if (b != null) applyNavStyle(b, areaActive && a == area, false);
         }
+        if (newMapNavBtn != null) applyNavStyle(newMapNavBtn, newMapForm, false);
+        if (adminNavBtn != null) applyNavStyle(adminNavBtn, isAdminNavActive(), false);
     }
 
     // ============================================================
@@ -811,7 +849,7 @@ public class HubState implements State {
 
     private void applyChipStyle(Button b, boolean active, boolean hover) {
         String bgCol = active ? UiKit.toHex(bridge) : (hover ? UiKit.toHex(soft(grid, 0.88)) : "transparent");
-        String fgCol = active ? UiKit.toHex(bg) : UiKit.toHex(grid);
+        String fgCol = active ? UiKit.toHex(contrastOn(bridge)) : UiKit.toHex(grid);
         String border = active ? UiKit.toHex(bridge) : UiKit.rgba(grid, 0.36);
         b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
@@ -897,14 +935,17 @@ public class HubState implements State {
     private void closeTransientPanels() {
         adminPanelOpen = false;
         adminError = "";
-        publishKey = null;
-        publishDraft = null;
-        publishError = "";
-        publishConflictVersion = 0;
+        if (!publishBusy) {
+            publishKey = null;
+            publishDraft = null;
+            publishError = "";
+            publishConflictVersion = 0;
+        }
         catalogRemoveArmedKey = null;
     }
 
     private void selectKey(String key) {
+        if (publishBusy) return;
         pendingScrollKey = null;
         if (key == null || !key.equals(selectedKey)) {
             setNotice("", false);
@@ -920,6 +961,7 @@ public class HubState implements State {
         publishDraft = null;
         publishError = "";
         publishConflictVersion = 0;
+        styleAreaButtons();
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(key), false);
         }
@@ -927,6 +969,7 @@ public class HubState implements State {
     }
 
     private void showNewMapForm() {
+        if (publishBusy || adminBusy) return;
         newMapForm = true;
         renameKey = null;
         closeTransientPanels();
@@ -954,8 +997,6 @@ public class HubState implements State {
         headerSubtitle.setText(area.subtitle + "   ·   " + shown + " of " + total);
 
         styleAreaButtons();
-        if (newMapNavBtn != null) applyNavStyle(newMapNavBtn, newMapForm, false);
-        if (adminNavBtn != null) applyNavStyle(adminNavBtn, adminPanelOpen, false);
         if (adminNavStatus != null) adminNavStatus.setText(AdminSession.isSignedIn() ? "ON" : "OFF");
 
         // counts
@@ -1209,6 +1250,9 @@ public class HubState implements State {
     }
 
     private PrimaryAction primaryActionFor(LibraryEntry e) {
+        if (publishBusy) {
+            return new PrimaryAction("WORKING...", true, true, null);
+        }
         boolean anyBusy = busyKey != null || catalogBusyKey != null;
         if (busyKey != null && busyKey.equals(e.key)) {
             return new PrimaryAction("WORKING...", true, true, null);
@@ -1267,7 +1311,7 @@ public class HubState implements State {
         VBox body = new VBox(6);
         body.setPadding(new Insets(11, 13, 11, 13));
 
-        Label type = pill(e.kindLabel(), accent, bg);
+        Label type = pill(e.kindLabel(), accent);
         Label size = UiKit.label(sizeText(e.size), Color.web(colors.getGrid(), 0.55), 11, true);
         HBox top = new HBox(6, type, UiKit.spacer(), size);
         top.setAlignment(Pos.CENTER_LEFT);
@@ -1325,7 +1369,11 @@ public class HubState implements State {
         card.setOnMouseExited(ev -> applyCardStyle(card, e.key.equals(selectedKey), false));
         card.setOnMouseClicked(ev -> {
             if (ev.getButton() == MouseButton.PRIMARY) {
-                if (!e.key.equals(selectedKey)) selectKey(e.key);
+                if (publishBusy) {
+                    ev.consume();
+                    return;
+                }
+                if (!e.key.equals(selectedKey) || isPanelOpen()) selectKey(e.key);
                 if (ev.getClickCount() >= 2) {
                     PrimaryAction pa = primaryActionFor(e);
                     if (!pa.disabled && pa.run != null) pa.run.run();
@@ -1347,6 +1395,7 @@ public class HubState implements State {
     }
 
     private void showEntryContextMenu(LibraryEntry e, double screenX, double screenY) {
+        if (publishBusy) return;
         Window w = window();
         if (w == null) return;
         List<ContextMenuPopup.Item> items = new ArrayList<>();
@@ -1436,10 +1485,10 @@ public class HubState implements State {
         }
     }
 
-    private Label pill(String text, Color fill, Color fg) {
+    private Label pill(String text, Color fill) {
         Label l = new Label(text);
         l.setStyle(UiKit.fontCss(10.5, true)
-                + "-fx-text-fill: " + UiKit.toHex(fg) + ";"
+                + "-fx-text-fill: " + UiKit.toHex(contrastOn(fill)) + ";"
                 + "-fx-background-color: " + UiKit.toHex(fill) + ";"
                 + "-fx-background-radius: 5; -fx-padding: 3 8 3 8;");
         return l;
@@ -1457,14 +1506,18 @@ public class HubState implements State {
 
     private Node statusBadge(LibraryEntry e) {
         switch (e.status) {
-            case UPDATE: return pill("UPDATE", power, bg);
-            case INSTALLED: return pill("INSTALLED", peg, bg);
-            case INSTALLED_MODIFIED: return pillOutline("INSTALLED \u00B7 MODIFIED", grid, 0.68, soft(grid, 0.93));
+            case UPDATE: return pill("UPDATE AVAILABLE", power);
+            case INSTALLED:
+                if (e.kind == ContentItem.Kind.TEXTUREPACK && e.isActiveTexturepack(config.getCurrentTexturepack())) {
+                    return pill("INSTALLED \u00B7 ACTIVE", peg);
+                }
+                return pill("INSTALLED", peg);
+            case INSTALLED_MODIFIED: return pillOutline("INSTALLED \u00B7 MODIFIED", grid, 0.72, soft(grid, 0.93));
             case LOCAL:
-                if (e.item != null) return pillOutline("LOCAL \u00B7 DIFFERENT", grid, 0.72, soft(grid, 0.92));
+                if (e.item != null) return pillOutline("LOCAL \u00B7 DIFFERENT", grid, 0.78, soft(grid, 0.92));
                 return pillOutline(e.kind == ContentItem.Kind.TEXTUREPACK && e.isActiveTexturepack(config.getCurrentTexturepack())
-                        ? "ACTIVE \u00B7 LOCAL" : "LOCAL", grid, 0.72, soft(grid, 0.92));
-            default: return pillOutline("AVAILABLE", grid, 0.5, null);
+                        ? "ACTIVE \u00B7 LOCAL" : "LOCAL", grid, 0.78, soft(grid, 0.92));
+            default: return pillOutline("AVAILABLE", grid, 0.66, null);
         }
     }
 
@@ -1544,8 +1597,7 @@ public class HubState implements State {
     private void drawOriginRibbon(GraphicsContext gc, double w, double h, boolean localOrigin) {
         String text = localOrigin ? "LOCAL" : "ONLINE";
         Color fill = localOrigin ? bridge : peg;
-        Color fg = (0.2126 * fill.getRed() + 0.7152 * fill.getGreen() + 0.0722 * fill.getBlue()) > 0.55
-                ? Color.web("#101010") : Color.web("#FFFFFF");
+        Color fg = contrastOn(fill);
         double fs = 11.0;
         gc.setFont(Font.font("Monospaced", FontWeight.BOLD, fs));
         double tw = text.length() * fs * 0.62 + 16;
@@ -1745,10 +1797,11 @@ public class HubState implements State {
             detailBox.getChildren().add(metaL);
         }
 
-        HBox badges = new HBox(6, pill(e.kindLabel(), accent, bg));
+        HBox badges = new HBox(6, pill(e.kindLabel(), accent));
         if (!(e.item == null && e.status == LibraryEntry.Status.LOCAL)) badges.getChildren().add(statusBadge(e));
         badges.setAlignment(Pos.CENTER_LEFT);
         detailBox.getChildren().add(badges);
+        detailBox.getChildren().add(buildOriginRow(e));
 
         if (e.description != null && !e.description.trim().isEmpty()) {
             Label desc = UiKit.label(e.description, Color.web(colors.getGrid(), 0.78), 12.5, false);
@@ -1799,6 +1852,34 @@ public class HubState implements State {
 
         buildDetailFooter(e, busy);
         detailScroll.setVvalue(0);
+    }
+
+    /** Строка происхождения в деталях: цветная метка LOCAL/ONLINE и пояснение словами. */
+    private HBox buildOriginRow(LibraryEntry e) {
+        boolean localOrigin = isLocalOrigin(e);
+        Color fill = localOrigin ? bridge : peg;
+        Label mark = pill(localOrigin ? "LOCAL" : "ONLINE", fill);
+        Label note = UiKit.label(originNote(e), Color.web(colors.getGrid(), 0.76), 11.5, false);
+        note.setWrapText(true);
+        note.setMaxWidth(244);
+        HBox row = new HBox(8, mark, note);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setMaxWidth(318);
+        return row;
+    }
+
+    private String originNote(LibraryEntry e) {
+        if (e.item == null) {
+            return "File on this PC \u2014 not published to the catalog.";
+        }
+        int v = e.item.version;
+        switch (e.status) {
+            case AVAILABLE: return "Online catalog v" + v + " \u2014 not downloaded yet.";
+            case UPDATE: return "Online catalog v" + v + " \u2014 update available for your local copy.";
+            case LOCAL: return "Copy on this PC differs from the online catalog v" + v + ".";
+            case INSTALLED_MODIFIED: return "Online catalog v" + v + " \u2014 installed on this PC, edited locally.";
+            default: return "Online catalog v" + v + " \u2014 installed on this PC.";
+        }
     }
 
     private String metaText(LibraryEntry e) {
@@ -2001,6 +2082,7 @@ public class HubState implements State {
             }
             if (raw.equals(current)) {
                 renameKey = null;
+                styleAreaButtons();
                 refreshDetail();
                 return;
             }
@@ -2048,6 +2130,7 @@ public class HubState implements State {
         name.setOnAction(ev -> submit.run());
         Button cancel = footerSmallButton("CANCEL", UiKit.ButtonKind.SECONDARY, () -> {
             renameKey = null;
+            styleAreaButtons();
             refreshDetail();
         });
 
@@ -2071,6 +2154,7 @@ public class HubState implements State {
     // ============================================================
 
     private void openAdminPanel() {
+        if (publishBusy || adminBusy) return;
         adminPanelOpen = true;
         adminError = "";
         publishKey = null;
@@ -2082,8 +2166,6 @@ public class HubState implements State {
         renameKey = null;
         setNotice("", false);
         styleAreaButtons();
-        if (newMapNavBtn != null) applyNavStyle(newMapNavBtn, false, false);
-        if (adminNavBtn != null) applyNavStyle(adminNavBtn, true, false);
         refreshDetail();
     }
 
@@ -2237,6 +2319,7 @@ public class HubState implements State {
         publishError = "";
         publishConflictVersion = 0;
         publishDraft = defaultPublishDraft(e);
+        styleAreaButtons();
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(e.key), false);
         }
@@ -2260,6 +2343,7 @@ public class HubState implements State {
         publishError = "";
         publishConflictVersion = 0;
         publishDraft = defaultInfoDraft(e);
+        styleAreaButtons();
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(e.key), false);
         }
@@ -2373,7 +2457,7 @@ public class HubState implements State {
             badgeText = "NEW ITEM";
             badgeColor = peg;
         }
-        HBox badges = new HBox(6, pill(e.kindLabel(), accentFor(e.kind), bg), pill(badgeText, badgeColor, bg));
+        HBox badges = new HBox(6, pill(e.kindLabel(), accentFor(e.kind)), pill(badgeText, badgeColor));
         badges.setAlignment(Pos.CENTER_LEFT);
         detailBox.getChildren().add(badges);
 
@@ -2759,11 +2843,12 @@ public class HubState implements State {
     }
 
     private void startRename(LibraryEntry e) {
-        if (e == null || !e.isLocal() || busyKey != null) return;
+        if (e == null || !e.isLocal() || busyKey != null || publishBusy) return;
         selectedKey = e.key;
         newMapForm = false;
         closeTransientPanels();
         renameKey = e.key;
+        styleAreaButtons();
         for (Map.Entry<String, VBox> en : cardNodes.entrySet()) {
             applyCardStyle(en.getValue(), en.getKey().equals(selectedKey), false);
         }
@@ -3020,7 +3105,7 @@ public class HubState implements State {
     // ============================================================
 
     private void playMap(LibraryEntry e) {
-        if (e == null || e.kind != ContentItem.Kind.MAP || !e.isLocal()) return;
+        if (e == null || e.kind != ContentItem.Kind.MAP || !e.isLocal() || publishBusy) return;
         playMapStem(e.localStem());
     }
 
@@ -3030,7 +3115,7 @@ public class HubState implements State {
     }
 
     private void openCircuitEditor(LibraryEntry e) {
-        if (e == null || e.kind != ContentItem.Kind.CIRCUIT || busyKey != null) return;
+        if (e == null || e.kind != ContentItem.Kind.CIRCUIT || busyKey != null || publishBusy) return;
         String id = null;
         if (e.circuit != null) {
             id = e.circuit.id;
@@ -3047,6 +3132,8 @@ public class HubState implements State {
         if (mode == Mode.SETTINGS) {
             config.save();
             AudioManager.getInstance().refreshVolumes();
+        } else if (mode == Mode.LIBRARY) {
+            rememberScroll();
         }
         mode = Mode.EDITOR;
         embeddedEditor = CircuitLibraryDialog.createEmbedded(null, this::closeCircuitEditor);
@@ -3132,13 +3219,14 @@ public class HubState implements State {
         }
         selectedKey = prefer != null ? prefer : null;
         ensureSelection();
+        pendingScrollKey = prefer != null ? selectedKey : null;
         buildRoot();
-        restoreScrollSoon();
+        if (pendingScrollKey == null) restoreScrollSoon();
     }
 
     private void applyTexturePack(LibraryEntry e) {
         if (e == null || e.kind != ContentItem.Kind.TEXTUREPACK || !e.isLocal()) return;
-        if (busyKey != null) return;
+        if (busyKey != null || publishBusy) return;
         String local = e.localFile;
         try {
             SpriteManager.getInstance().changeTexturepack(local);
@@ -3446,10 +3534,12 @@ public class HubState implements State {
     /** Открыть настройки как режим хаба. */
     public void openSettings() {
         if (mode == Mode.EDITOR) return;
+        if (mode == Mode.LIBRARY) rememberScroll();
         mode = Mode.SETTINGS;
         settingsSection = SettingsSection.ALL;
         setNotice("", false);
         buildRoot();
+        restoreScrollSoon();
     }
 
     /** Вернуться из настроек в библиотеку. */
@@ -3459,6 +3549,7 @@ public class HubState implements State {
         AudioManager.getInstance().refreshVolumes();
         mode = Mode.LIBRARY;
         buildRoot();
+        restoreScrollSoon();
     }
 
     /** Переключить в библиотеку с фильтром «текстурпаки». */
@@ -3475,6 +3566,8 @@ public class HubState implements State {
         renameKey = null;
         closeTransientPanels();
         selectedKey = null;
+        savedScrollV = 0;
+        pendingScrollKey = null;
         buildRoot();
         ensureSelection();
         refreshAll();
@@ -3597,7 +3690,7 @@ public class HubState implements State {
         swatches.setMaxWidth(318);
         String[] keys = {"background", "grid", "signal_on", "arrow", "bridge", "peg", "power", "not"};
         for (String k : keys) {
-            Color c = keyColor(colors, k);
+            Color c = keyColor(rawColors != null ? rawColors : colors, k);
             if (c == null) continue;
             Region sw = new Region();
             sw.setPrefSize(26, 26);
@@ -4240,6 +4333,7 @@ public class HubState implements State {
             if (code == KeyCode.ESCAPE) {
                 if (mode == Mode.LIBRARY && searchField != null && searchField.isFocused()) {
                     if (query != null && !query.isEmpty()) searchField.clear();
+                    else if (detailBox != null) detailBox.requestFocus();
                     event.consume();
                     return;
                 }

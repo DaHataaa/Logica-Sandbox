@@ -300,7 +300,8 @@ public class CircuitLibraryDialog {
 
     private CircuitLibraryDialog(CircuitDefinition snapshotDraft, boolean startCreate,
                                  String initialMessage, boolean initialError) {
-        this.colors = SpriteManager.getInstance().getColors();
+        ColorConfig uiColors = UiKit.uiColors();
+        this.colors = uiColors != null ? uiColors : SpriteManager.getInstance().getColors();
         this.snapshotDraft = snapshotDraft;
         this.startCreate = startCreate;
         this.initialMessage = initialMessage;

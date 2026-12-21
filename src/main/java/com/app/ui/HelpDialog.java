@@ -18,7 +18,8 @@ import java.nio.file.Path;
 public class HelpDialog {
 
     public static void show() {
-        ColorConfig colors = SpriteManager.getInstance().getColors();
+        ColorConfig uiColors = UiKit.uiColors();
+        ColorConfig colors = uiColors != null ? uiColors : SpriteManager.getInstance().getColors();
 
         Alert alert = new Alert(Alert.AlertType.INFORMATION);
         alert.initModality(Modality.APPLICATION_MODAL);

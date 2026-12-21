@@ -11,6 +11,7 @@ import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.stage.Popup;
 import javafx.stage.Window;
 
@@ -72,7 +73,8 @@ public class ContextMenuPopup {
                             List<Item> items, HoverBlocker blocker) {
         if (owner == null || items == null || items.isEmpty()) return;
 
-        ColorConfig colors = SpriteManager.getInstance().getColors();
+        ColorConfig uiColors = UiKit.uiColors();
+        final ColorConfig colors = uiColors != null ? uiColors : SpriteManager.getInstance().getColors();
 
         VBox box = new VBox(1);
         box.setPadding(new Insets(6));
@@ -219,23 +221,29 @@ public class ContextMenuPopup {
     }
 
     private static String labelStyle(ColorConfig colors, State st, boolean danger) {
-        String fg;
+        Color bg = Color.web(colors.getBackground());
+        Color grid = Color.web(colors.getGrid());
+        Color signal = Color.web(colors.getSignalOn());
+        Color power = Color.web(colors.getPower());
+        Color fg;
         switch (st) {
             case HOVER:
+                fg = UiKit.contrastOn(signal);
+                break;
             case PRESSED:
             case DANGER_HOVER:
             case ARMED:
-                fg = colors.getBackground();
+                fg = UiKit.contrastOn(power);
                 break;
             case DANGER:
-                fg = colors.getPower();
+                fg = UiKit.readableOn(bg, power, 4.6);
                 break;
             default:
-                fg = colors.getGrid();
+                fg = UiKit.readableOn(bg, grid, 4.6);
         }
         return "-fx-font-family: 'Monospaced';" +
                 "-fx-font-size: 13px;" +
                 "-fx-font-weight: bold;" +
-                "-fx-text-fill: " + fg + ";";
+                "-fx-text-fill: " + UiKit.toHex(fg) + ";";
     }
 }

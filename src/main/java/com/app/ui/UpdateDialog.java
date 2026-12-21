@@ -38,7 +38,8 @@ public final class UpdateDialog {
 
     public static void show(Window owner, UpdateInfo info) {
         if (info == null) return;
-        ColorConfig colors = SpriteManager.getInstance().getColors();
+        ColorConfig uiColors = UiKit.uiColors();
+        final ColorConfig colors = uiColors != null ? uiColors : SpriteManager.getInstance().getColors();
         Color bg = Color.web(colors.getBackground());
         Color grid = Color.web(colors.getGrid());
         Color power = Color.web(colors.getPower());

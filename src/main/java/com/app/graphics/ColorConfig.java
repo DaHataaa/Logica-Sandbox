@@ -118,6 +118,26 @@ public class ColorConfig {
     public String getPower() { return power; }
     public String getText() { return text; }
 
+    /** Копия палитры с другим цветом сетки (для UI-текста, не меняя исходную палитру/редактор). */
+    public ColorConfig withGrid(String gridHex) {
+        ColorConfig c = new ColorConfig();
+        c.author = author;
+        c.background = background;
+        c.grid = gridHex;
+        c.signalOn = signalOn;
+        c.arrow = arrow;
+        c.getter = getter;
+        c.bridge = bridge;
+        c.peg = peg;
+        c.not = not;
+        c.or = or;
+        c.and = and;
+        c.xor = xor;
+        c.power = power;
+        c.text = text;
+        return c;
+    }
+
     public String getColorForBlock(String blockName) {
         switch (blockName) {
             case "arrow": return arrow;

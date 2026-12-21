@@ -1,6 +1,7 @@
 package com.app.ui;
 
 import com.app.graphics.ColorConfig;
+import com.app.graphics.SpriteManager;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
@@ -112,28 +113,39 @@ public final class UiKit {
 
     private static void applyButton(Button b, ColorConfig colors, ButtonKind kind, ButtonState st) {
         String bg;
-        String fg;
         String border;
+        Color bgColor;
         if (kind == ButtonKind.PRIMARY) {
             border = "transparent";
             switch (st) {
-                case HOVER -> { bg = colors.getSignalOn(); fg = colors.getBackground(); }
-                case PRESSED -> { bg = colors.getPower(); fg = colors.getBackground(); }
-                default -> { bg = colors.getBridge(); fg = colors.getBackground(); }
+                case HOVER -> bgColor = Color.web(colors.getSignalOn());
+                case PRESSED -> bgColor = Color.web(colors.getPower());
+                default -> bgColor = Color.web(colors.getBridge());
             }
+            bg = "rgba(" + Math.round(bgColor.getRed() * 255) + "," + Math.round(bgColor.getGreen() * 255)
+                    + "," + Math.round(bgColor.getBlue() * 255) + "," + bgColor.getOpacity() + ")";
         } else if (kind == ButtonKind.DANGER) {
             switch (st) {
-                case HOVER -> { bg = colors.getPower(); fg = colors.getBackground(); border = colors.getPower(); }
-                case PRESSED -> { bg = colors.getPower(); fg = colors.getBackground(); border = colors.getPower(); }
-                default -> { bg = colors.getBackground(); fg = colors.getPower(); border = colors.getPower(); }
+                case HOVER -> { bgColor = Color.web(colors.getPower()); border = colors.getPower(); }
+                case PRESSED -> { bgColor = Color.web(colors.getPower()); border = colors.getPower(); }
+                default -> { bgColor = Color.web(colors.getBackground()); border = colors.getPower(); }
             }
+            bg = "rgba(" + Math.round(bgColor.getRed() * 255) + "," + Math.round(bgColor.getGreen() * 255)
+                    + "," + Math.round(bgColor.getBlue() * 255) + "," + bgColor.getOpacity() + ")";
         } else {
             switch (st) {
-                case HOVER -> { bg = colors.getGrid(); fg = colors.getBackground(); border = colors.getGrid(); }
-                case PRESSED -> { bg = colors.getPower(); fg = colors.getBackground(); border = colors.getPower(); }
-                default -> { bg = colors.getBackground(); fg = colors.getGrid(); border = colors.getGrid(); }
+                case HOVER -> { bgColor = Color.web(colors.getGrid()); border = colors.getGrid(); }
+                case PRESSED -> { bgColor = Color.web(colors.getPower()); border = colors.getPower(); }
+                default -> { bgColor = Color.web(colors.getBackground()); border = colors.getGrid(); }
             }
+            bg = "rgba(" + Math.round(bgColor.getRed() * 255) + "," + Math.round(bgColor.getGreen() * 255)
+                    + "," + Math.round(bgColor.getBlue() * 255) + "," + bgColor.getOpacity() + ")";
         }
+        // Текст на заливке всегда контрастный (в тёмных паках вроде Neon фон-текст не читается на bridge/power).
+        Color preferred = kind == ButtonKind.SECONDARY && st == ButtonState.NORMAL
+                ? Color.web(colors.getGrid()) : Color.web(colors.getBackground());
+        Color fgColor = readableOn(bgColor, preferred, 4.6);
+        String fg = toHex(fgColor);
         Object fsProp = b.getProperties().get("uk.fontSize");
         Object hProp = b.getProperties().get("uk.height");
         Object cProp = b.getProperties().get("uk.compact");
@@ -218,6 +230,66 @@ public final class UiKit {
                 (int) Math.round(c.getGreen() * 255),
                 (int) Math.round(c.getBlue() * 255),
                 alpha);
+    }
+
+    /** Относительная яркость цвета (WCAG). */
+    public static double luminance(Color c) {
+        if (c == null) return 0;
+        return 0.2126 * linearChannel(c.getRed()) + 0.7152 * linearChannel(c.getGreen())
+                + 0.0722 * linearChannel(c.getBlue());
+    }
+
+    private static double linearChannel(double v) {
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }
+
+    /** Контраст двух цветов по WCAG (от 1 до 21). */
+    public static double contrast(Color a, Color b) {
+        double la = luminance(a), lb = luminance(b);
+        double hi = Math.max(la, lb), lo = Math.min(la, lb);
+        return (hi + 0.05) / (lo + 0.05);
+    }
+
+    /** Тёмный или светлый текст, который лучше всего читается на заливке fill. */
+    public static Color contrastOn(Color fill) {
+        Color dark = Color.web("#101010");
+        return contrast(fill, dark) >= contrast(fill, Color.WHITE) ? dark : Color.WHITE;
+    }
+
+    /** Ближайший к fg цвет, читаемый на фоне bg (контраст не ниже minContrast). */
+    public static Color readableOn(Color bg, Color fg, double minContrast) {
+        if (bg == null) return fg;
+        if (fg == null) return contrastOn(bg);
+        if (contrast(bg, fg) >= minContrast) return fg;
+        Color white = Color.WHITE, black = Color.BLACK;
+        Color target = contrast(bg, white) >= contrast(bg, black) ? white : black;
+        Color best = target;
+        for (int i = 1; i <= 24; i++) {
+            Color m = fg.interpolate(target, i / 24.0);
+            if (contrast(bg, m) >= minContrast) {
+                best = m;
+                break;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Палитра для интерфейса хаба: копия активного текстурпака, у которой цвет сетки (он же цвет текста)
+     * достаточно контрастен фону. В тёмных паках вроде Neon текст осветляется, в остальных остаётся как есть.
+     */
+    public static ColorConfig uiColors() {
+        ColorConfig raw = SpriteManager.getInstance().getColors();
+        if (raw == null) return null;
+        try {
+            Color bg = Color.web(raw.getBackground());
+            Color grid = Color.web(raw.getGrid());
+            Color ink = readableOn(bg, grid, 4.8);
+            String hex = toHex(ink);
+            return hex.equalsIgnoreCase(raw.getGrid()) ? raw : raw.withGrid(hex);
+        } catch (Exception ex) {
+            return raw;
+        }
     }
 
     public static Label heading(String text, ColorConfig colors) {

@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.5.4.zip`.
+2. Распакуй `Logica-Sandbox-2.5.5.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -59,7 +59,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.4.jar
+# → target/Logica-Sandbox-2.5.5.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -341,8 +341,15 @@ Logica-Sandbox/
 - **Одна лента для локального и онлайн-контента.** Карты, схемы и текстурпаки из `data/` и из
   каталога показываются вместе; тип виден по превью и цветной плашке, а происхождение — по плашке
   `LOCAL` (синяя, файл на компьютере) или `ONLINE` (зелёная, элемент каталога) и синей рамке
-  локальных карточек. Порядок: сначала обновления, затем установленные и локальные элементы,
-  затем доступные онлайн; внутри групп — по алфавиту, типы перемешаны.
+  локальных карточек. В сайдбаре эти метки продублированы памяткой `MARKS` (`LOCAL` — on this PC,
+  `ONLINE` — catalog). В правой панели под плашками типа и статуса есть строка происхождения
+  словами: например, «Online catalog v1 — installed on this PC», «Online catalog v2 — update
+  available for your local copy» или «File on this PC — not published to the catalog».
+  Порядок: сначала обновления, затем установленные и локальные элементы, затем доступные онлайн;
+  внутри групп — по алфавиту, типы перемешаны.
+- **Статусы на карточках.** `UPDATE AVAILABLE`, `INSTALLED` (у активного пака —
+  `INSTALLED · ACTIVE`), `INSTALLED · MODIFIED`, `LOCAL · DIFFERENT` (локальная копия отличается
+  от каталога) и `AVAILABLE` (онлайн, ещё не скачано).
 - **Быстрые фильтры.** Чипы типов в шапке (`ALL`, `MAPS`, `CIRCUITS`, `TEXTURE PACKS`) и поиск
   работают вместе с разделами сайдбара `All items`, `My library`, `Updates`.
 - **Действия по месту.** Карты: `PLAY MAP`, `RENAME`, `REMOVE LOCAL COPY` (у связанных с каталогом)
@@ -360,9 +367,17 @@ Logica-Sandbox/
   с обновлённым списком. В редакторе карты по `F4` по-прежнему доступен отдельный диалог
   с размещением схемы (`PLACE`).
 - **Живая смена темы.** `APPLY TEXTURE PACK` сразу перекрашивает всё окно, пересобирает стили
-  и сохраняет выбор, поиск и прокрутку.
+  и сохраняет выбор, поиск и прокрутку. В тёмных паках (`Neon`, `gost`) текст, кнопки и подписи
+  хаба, настроек, диалогов и редактора схем автоматически осветляются до контрастного цвета,
+  а цвета блоков в превью и палитра пака остаются исходными.
 - **Возврат туда, откуда пришли.** Хаб запоминает раздел, фильтр типа, поиск, выбранный элемент
   и прокрутку: если выйти в карту и нажать в ней `ESC`, откроется тот же раздел с тем же выбором.
+  Возврат из настроек и встроенного редактора схем тоже сохраняет прокрутку и выбранную схему.
+- **Аккуратные панели.** Когда справа открыта форма (`+ NEW MAP`, `ADMIN ACCESS`, публикация,
+  `EDIT INFO`, переименование), подсвечивается только её пункт в сайдбаре, а не раздел ленты.
+  Клик по карточке закрывает форму и возвращает детали; `ESC` в пустом поле поиска снимает
+  фокус, а не закрывает приложение. Во время публикации навигация и действия с карточками
+  заблокированы, чтобы не потерять введённые данные.
 - **Обновления и справка.** Если есть новый релиз, в сайдбаре появляется кнопка `UPDATE x.y.z`;
   `HELP` и `H` открывают справку, `F5` обновляет каталог, `Ctrl+F` — поиск.
 - **Админ-режим и управление каталогом.** Раздел `PUBLISH` → `ADMIN ACCESS` в сайдбаре открывает
@@ -466,7 +481,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.4.jar
+# → target/Logica-Sandbox-2.5.5.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -509,14 +524,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.5.4.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.5.5.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.5.4 `
+  --app-version 2.5.5 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.5.4.jar `
+  --main-jar Logica-Sandbox-2.5.5.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `
