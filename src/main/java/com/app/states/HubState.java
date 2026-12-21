@@ -93,8 +93,8 @@ import java.util.Map;
  */
 public class HubState implements State {
     public enum Area {
-        ONLINE("ONLINE", "Maps, circuits and texture packs from the online catalog"),
         LIBRARY("MY LIBRARY", "Local files and catalog copies on this PC"),
+        ONLINE("ONLINE", "Maps, circuits and texture packs from the online catalog"),
         UPDATES("UPDATES", "Installed items with a newer version in the catalog");
 
         final String title;
@@ -187,7 +187,7 @@ public class HubState implements State {
 
     // ===== Состояние библиотеки =====
     private LibraryIndex index;
-    private Area area = Area.ONLINE;
+    private Area area = Area.LIBRARY;
     private KindFilter kindFilter = KindFilter.ALL;
     private OriginFilter originFilter = OriginFilter.ALL;
     private String query = "";
@@ -225,7 +225,7 @@ public class HubState implements State {
     private String catalogMessage = "";
 
     // Запоминаем состояние библиотеки между заходами в карту (ESC из редактора карты возвращает сюда же).
-    private static Area lastArea = Area.ONLINE;
+    private static Area lastArea = Area.LIBRARY;
     private static KindFilter lastKindFilter = KindFilter.ALL;
     private static OriginFilter lastOriginFilter = OriginFilter.ALL;
     private static String lastQuery = "";
@@ -282,7 +282,7 @@ public class HubState implements State {
         initColors();
         boolean restore = false;
         if (hasLastLibraryState) {
-            area = lastArea == null ? Area.ONLINE : lastArea;
+            area = lastArea == null ? Area.LIBRARY : lastArea;
             kindFilter = lastKindFilter == null ? KindFilter.ALL : lastKindFilter;
             originFilter = lastOriginFilter == null ? OriginFilter.ALL : lastOriginFilter;
             query = lastQuery == null ? "" : lastQuery;

@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.5.7.zip`.
+2. Распакуй `Logica-Sandbox-2.5.8.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -59,7 +59,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.7.jar
+# → target/Logica-Sandbox-2.5.8.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -338,11 +338,12 @@ Logica-Sandbox/
 Главное окно приложения — единый **хаб** из трёх панелей: слева навигация и статус синхронизации,
 в центре лента карточек, справа детали выбранного элемента.
 
-- **Три раздела в сайдбаре.** `Online` — элементы онлайн-каталога: доступные, установленные и
-  обновления; `My library` — файлы на этом компьютере; `Updates` — установленные элементы с новой
-  версией в каталоге. Поиск и чипы типов (`ALL`, `MAPS`, `CIRCUITS`, `TEXTURE PACKS`) работают
-  в каждом разделе. Внутри ленты порядок: сначала обновления, затем локальные для этого раздела,
-  затем доступные; внутри групп — по алфавиту, типы перемешаны.
+- **Три раздела в сайдбаре.** `My library` — главный раздел, открывается при запуске: файлы на
+  этом компьютере (чисто локальные и копии из каталога); `Online` — элементы онлайн-каталога:
+  доступные, установленные и обновления; `Updates` — установленные элементы с новой версией
+  в каталоге. Поиск и чипы типов (`ALL`, `MAPS`, `CIRCUITS`, `TEXTURE PACKS`) работают в каждом
+  разделе. Внутри ленты порядок: сначала обновления, затем локальные для этого раздела, затем
+  доступные; внутри групп — по алфавиту, типы перемешаны.
 - **Происхождение LOCAL / ONLINE.** Чисто локальный файл (не из каталога) — синяя плашка `LOCAL`
   и синяя рамка карточки; всё, что есть в каталоге (даже установленное или изменённое локально), —
   зелёная плашка `ONLINE` и зелёная рамка. `LOCAL · DIFFERENT` на карточке означает, что локальная
@@ -351,8 +352,8 @@ Logica-Sandbox/
   происхождения словами: например, «Online catalog v1 — installed on this PC», «Online catalog v2 —
   update available for your local copy» или «File only on this PC — not in the catalog».
 - **Фильтр в My library.** Под чипами типов появляется строка `ORIGIN`:
-  `ALL` — все локальные файлы, `LOCAL ONLY` — только файлы, которых нет в каталоге (синий),
-  `FROM CATALOG` — скачанные или опубликованные копии элементов каталога (зелёный). Фильтр
+  `ALL` — все локальные файлы (по умолчанию), `LOCAL ONLY` — только файлы, которых нет в каталоге
+  (синий), `FROM CATALOG` — скачанные или опубликованные копии элементов каталога (зелёный). Фильтр
   работает вместе с типом и поиском, действует только в `My library` и запоминается вместе
   с остальным состоянием хаба.
 - **Статусы на карточках.** `UPDATE AVAILABLE`, `INSTALLED` (у активного пака —
@@ -490,7 +491,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.5.7.jar
+# → target/Logica-Sandbox-2.5.8.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -533,14 +534,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.5.7.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.5.8.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.5.7 `
+  --app-version 2.5.8 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.5.7.jar `
+  --main-jar Logica-Sandbox-2.5.8.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `
