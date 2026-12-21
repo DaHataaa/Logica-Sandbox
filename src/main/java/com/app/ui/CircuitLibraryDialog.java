@@ -195,6 +195,7 @@ public class CircuitLibraryDialog {
     // ===== Перетаскивание порта в превью =====
     private double pvPressX = 0, pvPressY = 0;
     private int pvPressPort = -1;
+    private int pvPressLabelPort = -1;
     private boolean pvPressCenter = false;
     private boolean pvPressMoved = false;
     private boolean draggingPort = false;
@@ -2450,6 +2451,7 @@ public class CircuitLibraryDialog {
         if (draggingPort) return;
         double x = e.getX(), y = e.getY();
         int hp = previewPortAt(x, y);
+        if (hp < 0) hp = previewBusLabelAt(x, y);
         boolean hc = hp < 0 && previewInCenter(x, y);
         if (hp != hoverPreviewPort || hc != hoverPreviewCenter) {
             hoverPreviewPort = hp;
@@ -2500,7 +2502,18 @@ public class CircuitLibraryDialog {
         dragForbidden = false;
         dragForbiddenSide = null;
         pvPressPort = previewPortAt(e.getX(), e.getY());
-        pvPressCenter = pvPressPort < 0 && previewInCenter(e.getX(), e.getY());
+        pvPressLabelPort = -1;
+        if (pvPressPort < 0) {
+            int bl = previewBusLabelAt(e.getX(), e.getY());
+            if (bl >= 0) {
+                pvPressLabelPort = bl;
+                pvPressCenter = false;
+            } else {
+                pvPressCenter = previewInCenter(e.getX(), e.getY());
+            }
+        } else {
+            pvPressCenter = false;
+        }
         if (pvPressPort >= 0 && pvPressPort < editPorts.size()) {
             Port p = editPorts.get(pvPressPort);
             dragCellX = p.x;
@@ -2538,6 +2551,10 @@ public class CircuitLibraryDialog {
             return;
         }
         if (mode != Mode.EDIT) return;
+        if (pvPressLabelPort >= 0) {
+            if (Math.hypot(e.getX() - pvPressX, e.getY() - pvPressY) >= 4.0) pvPressMoved = true;
+            return;
+        }
         if (pvPressPort < 0 && !draggingPort) return;
         double x = e.getX(), y = e.getY();
         if (!pvPressMoved) {
@@ -2553,16 +2570,55 @@ public class CircuitLibraryDialog {
         handlePortDragMove(x, y);
     }
 
+    private int previewBusLabelAt(double x, double y) {
+        if (mode != Mode.EDIT || liveDef == null || liveDef.busNumbersExpanded) return -1;
+        int dw = Math.max(1, liveDef.getBlockWidth());
+        int dh = Math.max(1, liveDef.getBlockHeight());
+        for (CircuitBuses.Group g : CircuitBuses.groupsOf(liveDef.ports)) {
+            if (g.ports == null || g.ports.isEmpty()) continue;
+            Side side = g.ports.get(0).side;
+            int minOx = Integer.MAX_VALUE, maxOx = Integer.MIN_VALUE;
+            int minOy = Integer.MAX_VALUE, maxOy = Integer.MIN_VALUE;
+            for (Port p : g.ports) {
+                int bx = liveDef.portBlockX(p);
+                int by = liveDef.portBlockY(p);
+                if (bx < minOx) minOx = bx;
+                if (bx > maxOx) maxOx = bx;
+                if (by < minOy) minOy = by;
+                if (by > maxOy) maxOy = by;
+            }
+            double x1 = pvOffX + minOx * pvCell, x2 = pvOffX + (maxOx + 1) * pvCell;
+            double y1 = pvOffY + minOy * pvCell, y2 = pvOffY + (maxOy + 1) * pvCell;
+            double rx1, ry1, rx2, ry2;
+            if (side == Side.TOP) {
+                rx1 = x1; rx2 = x2; ry1 = pvOffY + pvCell * 0.8; ry2 = pvOffY + pvCell * 2.4;
+            } else if (side == Side.BOTTOM) {
+                rx1 = x1; rx2 = x2; ry1 = pvOffY + (dh - 2.4) * pvCell; ry2 = pvOffY + (dh - 0.8) * pvCell;
+            } else if (side == Side.LEFT) {
+                ry1 = y1; ry2 = y2; rx1 = pvOffX + pvCell * 0.8; rx2 = pvOffX + pvCell * 2.4;
+            } else {
+                ry1 = y1; ry2 = y2; rx1 = pvOffX + (dw - 2.4) * pvCell; rx2 = pvOffX + (dw - 0.8) * pvCell;
+            }
+            if (x >= rx1 && x <= rx2 && y >= ry1 && y <= ry2) {
+                Port p = g.ports.get(0);
+                return findPortIndexAt(p.x, p.y);
+            }
+        }
+        return -1;
+    }
+
     private void showPreviewContextMenu(double screenX, double screenY, double x, double y) {
         if (mode != Mode.EDIT || liveDef == null) return;
         layoutPreview(liveDef);
         int pi = previewPortAt(x, y);
+        if (pi < 0) pi = previewBusLabelAt(x, y);
         List<ContextMenuPopup.Item> items = new ArrayList<>();
         if (pi >= 0 && pi < editPorts.size()) {
-            Port pp = editPorts.get(pi);
+            final int portIdx = pi;
+            Port pp = editPorts.get(portIdx);
             items.add(ContextMenuPopup.Item.info("PORT · " + portDisplayName(pp)));
             items.add(new ContextMenuPopup.Item(pp.isBusPort() ? "EDIT BUS NAME" : "EDIT PORT LABEL",
-                    () -> openPortLabelEditor(pi)));
+                    () -> openPortLabelEditor(portIdx)));
             if (pp.isBusPort()) {
                 items.add(new ContextMenuPopup.Item("SPLIT BUS", () -> splitBus(pp)));
                 items.add(new ContextMenuPopup.Item(
@@ -2694,13 +2750,22 @@ public class CircuitLibraryDialog {
             dragCellX = -1;
             dragCellY = -1;
             pvPressPort = -1;
+            pvPressLabelPort = -1;
             pvPressCenter = false;
             pvPressMoved = false;
             previewCanvas.setCursor(Cursor.OPEN_HAND);
             refreshEditAfterChange();
+        } else if (pvPressLabelPort >= 0 && !pvPressMoved) {
+            int pi = pvPressLabelPort;
+            pvPressLabelPort = -1;
+            pvPressPort = -1;
+            pvPressMoved = false;
+            pvPressCenter = false;
+            if (pi >= 0) openPortLabelEditor(pi);
         } else if (pvPressPort >= 0 && !pvPressMoved) {
             int cellX = dragCellX, cellY = dragCellY;
             pvPressPort = -1;
+            pvPressLabelPort = -1;
             pvPressMoved = false;
             pvPressCenter = false;
             int pi = findPortIndexAt(cellX, cellY);
@@ -2708,10 +2773,12 @@ public class CircuitLibraryDialog {
         } else if (pvPressCenter && !pvPressMoved) {
             pvPressCenter = false;
             pvPressPort = -1;
+            pvPressLabelPort = -1;
             pvPressMoved = false;
             openCenterLabelEditor();
         } else {
             pvPressPort = -1;
+            pvPressLabelPort = -1;
             pvPressCenter = false;
             pvPressMoved = false;
         }
