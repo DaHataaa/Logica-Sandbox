@@ -166,6 +166,8 @@ public class CircuitLibraryDialog {
     private double pvFitCell = 1, pvZoom = 1, pvPanX = 0, pvPanY = 0;
     private CircuitDefinition pvCamDef = null;
     private boolean pvPanning = false;
+    private boolean pvRmbCandidate = false;
+    private double pvRmbStartX = 0, pvRmbStartY = 0;
     private double pvPanStartX = 0, pvPanStartY = 0, pvPanStartPanX = 0, pvPanStartPanY = 0;
     private int pvBW = 3, pvBH = 3;
     private int hoverPreviewPort = -1;
@@ -2459,9 +2461,19 @@ public class CircuitLibraryDialog {
 
     private void onPreviewMousePressed(MouseEvent e) {
         CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
-        if (def != null && (e.getButton() == MouseButton.SECONDARY
-                || (mode != Mode.EDIT && e.getButton() == MouseButton.PRIMARY))) {
-            if (e.getClickCount() >= 2 && e.getButton() == MouseButton.PRIMARY && mode != Mode.EDIT) {
+        if (def != null && e.getButton() == MouseButton.SECONDARY) {
+            layoutPreview(def);
+            pvRmbCandidate = true;
+            pvRmbStartX = e.getX();
+            pvRmbStartY = e.getY();
+            pvPanStartPanX = pvPanX;
+            pvPanStartPanY = pvPanY;
+            previewCanvas.requestFocus();
+            e.consume();
+            return;
+        }
+        if (def != null && mode != Mode.EDIT && e.getButton() == MouseButton.PRIMARY) {
+            if (e.getClickCount() >= 2) {
                 resetPreviewView();
                 layoutPreview(def);
                 redrawPreview();
@@ -2504,6 +2516,16 @@ public class CircuitLibraryDialog {
     }
 
     private void onPreviewMouseDragged(MouseEvent e) {
+        if (pvRmbCandidate) {
+            if (Math.hypot(e.getX() - pvRmbStartX, e.getY() - pvRmbStartY) < 4.0) return;
+            CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
+            if (def == null) { pvRmbCandidate = false; return; }
+            pvRmbCandidate = false;
+            pvPanning = true;
+            pvPanStartX = pvRmbStartX;
+            pvPanStartY = pvRmbStartY;
+            previewCanvas.setCursor(Cursor.CLOSED_HAND);
+        }
         if (pvPanning) {
             CircuitDefinition def = mode == Mode.EDIT ? liveDef : selected;
             if (def == null) return;
@@ -2529,6 +2551,48 @@ public class CircuitLibraryDialog {
         }
         if (!draggingPort) return;
         handlePortDragMove(x, y);
+    }
+
+    private void showPreviewContextMenu(double screenX, double screenY, double x, double y) {
+        if (mode != Mode.EDIT || liveDef == null) return;
+        layoutPreview(liveDef);
+        int pi = previewPortAt(x, y);
+        List<ContextMenuPopup.Item> items = new ArrayList<>();
+        if (pi >= 0 && pi < editPorts.size()) {
+            Port pp = editPorts.get(pi);
+            items.add(ContextMenuPopup.Item.info("PORT · " + portDisplayName(pp)));
+            items.add(new ContextMenuPopup.Item(pp.isBusPort() ? "EDIT BUS NAME" : "EDIT PORT LABEL",
+                    () -> openPortLabelEditor(pi)));
+            if (pp.isBusPort()) {
+                items.add(new ContextMenuPopup.Item("SPLIT BUS", () -> splitBus(pp)));
+                items.add(new ContextMenuPopup.Item(
+                        liveDef.busNumbersExpanded ? "HIDE BIT NUMBERS" : "SHOW BIT NUMBERS", () -> {
+                    if (liveDef == null) return;
+                    liveDef.busNumbersExpanded = !liveDef.busNumbersExpanded;
+                    redrawPreview();
+                    redrawOverlay();
+                }));
+            } else if (pp.noBus) {
+                items.add(new ContextMenuPopup.Item("JOIN AUTO BUS", this::joinAutoBus));
+            }
+            int cellIdx = pp.y * snapW + pp.x;
+            items.add(new ContextMenuPopup.Item("SET AS IN", () -> applyKindToCells(
+                    java.util.Collections.singletonList(cellIdx), Port.Kind.IN, false)));
+            items.add(new ContextMenuPopup.Item("SET AS OUT", () -> applyKindToCells(
+                    java.util.Collections.singletonList(cellIdx), Port.Kind.OUT, false)));
+            items.add(ContextMenuPopup.Item.confirm("REMOVE PORT", "CONFIRM REMOVE PORT?",
+                    () -> removePortAt(pp.x, pp.y)));
+        } else if (previewInCenter(x, y)) {
+            items.add(new ContextMenuPopup.Item("EDIT BLOCK LABEL", this::openCenterLabelEditor));
+            items.add(new ContextMenuPopup.Item(
+                    liveDef.busNumbersExpanded ? "HIDE BUS BIT NUMBERS" : "SHOW BUS BIT NUMBERS", () -> {
+                if (liveDef == null) return;
+                liveDef.busNumbersExpanded = !liveDef.busNumbersExpanded;
+                redrawPreview();
+                redrawOverlay();
+            }));
+        }
+        if (!items.isEmpty()) ContextMenuPopup.show(stage, screenX, screenY, items);
     }
 
     private void handlePortDragMove(double x, double y) {
@@ -2590,6 +2654,13 @@ public class CircuitLibraryDialog {
     }
 
     private void onPreviewMouseReleased(MouseEvent e) {
+        if (pvRmbCandidate) {
+            pvRmbCandidate = false;
+            if (mode == Mode.EDIT) showPreviewContextMenu(e.getScreenX(), e.getScreenY(), e.getX(), e.getY());
+            previewCanvas.setCursor(Cursor.DEFAULT);
+            e.consume();
+            return;
+        }
         if (pvPanning) {
             pvPanning = false;
             previewCanvas.setCursor(Cursor.DEFAULT);
