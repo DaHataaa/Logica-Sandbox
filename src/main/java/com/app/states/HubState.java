@@ -134,6 +134,7 @@ public class HubState implements State {
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
             .withZone(ZoneId.systemDefault());
     private static final double CARD_W = 342, CARD_BAND_H = 139;
+    private static final double CARD_MIN_W = 320, CARD_MAX_W = 520, CARD_GAP = 12, CARD_ASPECT = 640.0 / 260.0;
     private static final double DETAIL_W = 318, DETAIL_BAND_H = 129;
     private static final double SIDE_W = 248, DETAIL_PANE_W = 372;
     private static final double EDITOR_W = 1560, EDITOR_H = 920;
@@ -186,6 +187,10 @@ public class HubState implements State {
     private boolean newMapForm = false;
     private String renameKey = null;
     private double savedScrollV = 0;
+    private String pendingScrollKey = null;
+    private double cardWidth = CARD_W;
+    private double cardBandH = CARD_BAND_H;
+    private PauseTransition cardsRelayoutTimer;
 
     // ===== Админ-режим и публикация в репозиторий =====
     private boolean adminPanelOpen = false;
@@ -290,10 +295,11 @@ public class HubState implements State {
     }
 
     private void restoreScrollSoon() {
+        if (pendingScrollKey != null) return;
         if (mode == Mode.LIBRARY && cardsScroll != null) {
             double v = savedScrollV;
             Platform.runLater(() -> {
-                if (cardsScroll != null) cardsScroll.setVvalue(v);
+                if (cardsScroll != null && pendingScrollKey == null) cardsScroll.setVvalue(v);
             });
         }
     }
@@ -394,7 +400,7 @@ public class HubState implements State {
      * Перечитывает библиотеку с диска и каталога. По возможности сохраняет выбранный элемент.
      */
     private void reloadIndex(String preferKey) {
-        rememberScroll();
+        if (pendingScrollKey == null) rememberScroll();
         String keep = preferKey != null ? preferKey : selectedKey;
         index = LibraryIndex.load();
         if (keep != null && index.findByKey(keep) != null) {
@@ -425,24 +431,24 @@ public class HubState implements State {
     }
 
     private void addBrand(VBox side, String title, String subtitle) {
-        Label kicker = UiKit.label("LOGICA-SANDBOX", Color.web(colors.getGrid(), 0.5), 9.5, true);
-        Label t = UiKit.label(title, grid, 20, true);
-        Label sub = UiKit.label(subtitle, Color.web(colors.getGrid(), 0.6), 10.5, false);
+        Label kicker = UiKit.label("LOGICA-SANDBOX", Color.web(colors.getGrid(), 0.55), 10, true);
+        Label t = UiKit.label(title, grid, 21, true);
+        Label sub = UiKit.label(subtitle, Color.web(colors.getGrid(), 0.64), 11.5, false);
         sub.setWrapText(true);
-        sub.setMaxWidth(210);
+        sub.setMaxWidth(206);
         VBox brand = new VBox(3, kicker, t, sub);
         brand.setPadding(new Insets(0, 0, 14, 0));
         side.getChildren().add(brand);
     }
 
     private Label sectionCaption(String text) {
-        Label l = UiKit.label(text, Color.web(colors.getGrid(), 0.48), 9.5, true);
-        l.setPadding(new Insets(0, 0, 2, 4));
+        Label l = UiKit.label(text, Color.web(colors.getGrid(), 0.52), 10.5, true);
+        l.setPadding(new Insets(0, 0, 3, 4));
         return l;
     }
 
     private HBox navContent(String text, Label count) {
-        Label name = UiKit.label(text, grid, 12.5, true);
+        Label name = UiKit.label(text, grid, 13, true);
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox box = count == null ? new HBox(8, name, spacer) : new HBox(8, name, spacer, count);
@@ -486,12 +492,12 @@ public class HubState implements State {
             HBox box = (HBox) b.getGraphic();
             if (!box.getChildren().isEmpty() && box.getChildren().get(0) instanceof Label) {
                 Label name = (Label) box.getChildren().get(0);
-                name.setStyle(UiKit.fontCss(12.5, true) + "-fx-text-fill: " + fgCol + ";");
+                name.setStyle(UiKit.fontCss(13, true) + "-fx-text-fill: " + fgCol + ";");
             }
             if (box.getChildren().size() >= 3 && box.getChildren().get(2) instanceof Label) {
                 Label count = (Label) box.getChildren().get(2);
-                count.setStyle(UiKit.fontCss(10.5, true) + "-fx-text-fill: "
-                        + (active ? UiKit.rgba(bg, 0.78) : UiKit.rgba(grid, 0.55)) + ";");
+                count.setStyle(UiKit.fontCss(11, true) + "-fx-text-fill: "
+                        + (active ? UiKit.rgba(bg, 0.82) : UiKit.rgba(grid, 0.6)) + ";");
             }
         }
     }
@@ -528,7 +534,7 @@ public class HubState implements State {
         side.getChildren().add(create);
 
         side.getChildren().add(sectionCaption("PUBLISH"));
-        adminNavStatus = UiKit.label(AdminSession.isSignedIn() ? "ON" : "OFF", Color.web(colors.getGrid(), 0.55), 10.5, true);
+        adminNavStatus = UiKit.label(AdminSession.isSignedIn() ? "ON" : "OFF", Color.web(colors.getGrid(), 0.6), 11, true);
         HBox adminBox = navContent("ADMIN ACCESS", adminNavStatus);
         adminNavBtn = new Button();
         adminNavBtn.setGraphic(adminBox);
@@ -549,9 +555,9 @@ public class HubState implements State {
         VBox.setVgrow(grow, Priority.ALWAYS);
 
         onlineDot = new Label("\u25CF");
-        onlineDot.setStyle(UiKit.fontCss(9, true) + "-fx-text-fill: " + UiKit.rgba(grid, 0.45) + ";");
-        onlineText = UiKit.label("", Color.web(colors.getGrid(), 0.7), 10.5, true);
-        syncText = UiKit.label("", Color.web(colors.getGrid(), 0.5), 10, false);
+        onlineDot.setStyle(UiKit.fontCss(10, true) + "-fx-text-fill: " + UiKit.rgba(grid, 0.45) + ";");
+        onlineText = UiKit.label("", Color.web(colors.getGrid(), 0.75), 11.5, true);
+        syncText = UiKit.label("", Color.web(colors.getGrid(), 0.56), 10.5, false);
         syncText.setWrapText(true);
         HBox statusRow = new HBox(6, onlineDot, onlineText);
         statusRow.setAlignment(Pos.CENTER_LEFT);
@@ -604,7 +610,7 @@ public class HubState implements State {
     }
 
     private Button areaButton(Area a) {
-        Label count = UiKit.label("0", Color.web(colors.getGrid(), 0.6), 10.5, true);
+        Label count = UiKit.label("0", Color.web(colors.getGrid(), 0.6), 11, true);
         HBox box = navContent(a == Area.ALL ? "All items" : a == Area.LIBRARY ? "My library" : "Updates", count);
         Button b = new Button();
         b.setGraphic(box);
@@ -644,8 +650,8 @@ public class HubState implements State {
         BorderPane main = new BorderPane();
         main.setStyle(bgStyle());
 
-        headerTitle = UiKit.label(area.title, grid, 22, true);
-        headerSubtitle = UiKit.label("", Color.web(colors.getGrid(), 0.58), 11, true);
+        headerTitle = UiKit.label(area.title, grid, 23, true);
+        headerSubtitle = UiKit.label("", Color.web(colors.getGrid(), 0.6), 12, true);
         VBox titles = new VBox(3, headerTitle, headerSubtitle);
         titles.setAlignment(Pos.CENTER_LEFT);
 
@@ -677,8 +683,7 @@ public class HubState implements State {
             chipButtons.put(k, chip);
             chips.getChildren().add(chip);
         }
-        Label hint = UiKit.label("F5 — refresh  ·  Right-click a map/circuit — actions", Color.web(colors.getGrid(), 0.45), 10, false);
-        HBox row2 = new HBox(10, chips, UiKit.spacer(), hint);
+        HBox row2 = new HBox(10, chips);
         row2.setAlignment(Pos.CENTER_LEFT);
 
         VBox top = new VBox(10, row1, row2);
@@ -687,10 +692,10 @@ public class HubState implements State {
         main.setTop(top);
 
         cardsPane = new FlowPane();
-        cardsPane.setHgap(12);
+        cardsPane.setHgap(CARD_GAP);
         cardsPane.setVgap(12);
-        cardsPane.setPadding(new Insets(14, 14, 18, 16));
-        cardsPane.setAlignment(Pos.TOP_LEFT);
+        cardsPane.setPadding(new Insets(14, 15, 18, 15));
+        cardsPane.setAlignment(Pos.TOP_CENTER);
         cardsPane.setStyle("-fx-background-color: transparent;");
 
         stateBox = new VBox(12);
@@ -708,7 +713,7 @@ public class HubState implements State {
         cardsScroll.setStyle("-fx-background: " + UiKit.toHex(bg) + "; -fx-background-color: " + UiKit.toHex(bg)
                 + "; -fx-border-color: transparent; -fx-padding: 0;");
         cardsScroll.viewportBoundsProperty().addListener((o, a, b) -> {
-            if (cardsPane != null && b != null) cardsPane.setPrefWrapLength(Math.max(200, b.getWidth() - 34));
+            if (cardsPane != null && b != null) onCardsViewportChanged(b.getWidth());
         });
         main.setCenter(cardsScroll);
 
@@ -740,13 +745,13 @@ public class HubState implements State {
     }
 
     private HBox buildBottomBar() {
-        Label hint = UiKit.label("Click — details  ·  Double-click — open / play / download  ·  F5 — refresh  ·  ESC — exit",
-                Color.web(colors.getGrid(), 0.48), 10, false);
-        noticeLabel = UiKit.label("", Color.web(colors.getGrid(), 0.7), 10.5, true);
-        noticeLabel.setMaxWidth(560);
+        Label hint = UiKit.label("Click — details  ·  Double-click — open  ·  F5 — refresh  ·  ESC — close / exit",
+                Color.web(colors.getGrid(), 0.55), 11, false);
+        noticeLabel = UiKit.label("", Color.web(colors.getGrid(), 0.78), 11.5, true);
+        noticeLabel.setMaxWidth(620);
         HBox bar = new HBox(12, hint, UiKit.spacer(), noticeLabel);
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(8, 18, 8, 18));
+        bar.setPadding(new Insets(9, 18, 9, 18));
         bar.setStyle("-fx-background-color: " + UiKit.toHex(soft(grid, 0.94)) + ";"
                 + "-fx-border-color: " + UiKit.rgba(grid, 0.18) + "; -fx-border-width: 1 0 0 0;");
         return bar;
@@ -755,12 +760,12 @@ public class HubState implements State {
     private void applyChipStyle(Button b, boolean active, boolean hover) {
         String bgCol = active ? UiKit.toHex(bridge) : (hover ? UiKit.toHex(soft(grid, 0.88)) : "transparent");
         String fgCol = active ? UiKit.toHex(bg) : UiKit.toHex(grid);
-        String border = active ? UiKit.toHex(bridge) : UiKit.rgba(grid, 0.32);
-        b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 11px; -fx-font-weight: bold;"
+        String border = active ? UiKit.toHex(bridge) : UiKit.rgba(grid, 0.36);
+        b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
-                + "-fx-background-radius: 14; -fx-border-radius: 14; -fx-border-width: 1.2;"
-                + "-fx-border-color: " + border + "; -fx-padding: 5 12 5 12; -fx-cursor: hand;"
-                + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: 28;"
+                + "-fx-background-radius: 15; -fx-border-radius: 15; -fx-border-width: 1.3;"
+                + "-fx-border-color: " + border + "; -fx-padding: 6 14 6 14; -fx-cursor: hand;"
+                + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: 30;"
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
@@ -824,6 +829,7 @@ public class HubState implements State {
     }
 
     private void onFilterChanged() {
+        pendingScrollKey = null;
         if (publishKey != null && !publishBusy) {
             publishKey = null;
             publishDraft = null;
@@ -844,6 +850,7 @@ public class HubState implements State {
     }
 
     private void selectKey(String key) {
+        pendingScrollKey = null;
         if (key == null || !key.equals(selectedKey)) {
             setNotice("", false);
             deleteArmedKey = null;
@@ -931,25 +938,25 @@ public class HubState implements State {
         boolean hasCatalog = index != null && index.catalogPresent;
         String err = service.getLastError();
         if (loading) {
-            onlineDot.setStyle(UiKit.fontCss(9, true) + "-fx-text-fill: " + UiKit.toHex(signal) + ";");
+            onlineDot.setStyle(UiKit.fontCss(10, true) + "-fx-text-fill: " + UiKit.toHex(signal) + ";");
             onlineText.setText("SYNCING...");
             onlineText.setTextFill(Color.web(colors.getGrid(), 0.7));
             syncText.setText("Checking " + ContentService.REPO + "...");
         } else if (err != null && !err.isEmpty()) {
-            onlineDot.setStyle(UiKit.fontCss(9, true) + "-fx-text-fill: " + UiKit.toHex(hasCatalog ? signal : power) + ";");
+            onlineDot.setStyle(UiKit.fontCss(10, true) + "-fx-text-fill: " + UiKit.toHex(hasCatalog ? signal : power) + ";");
             onlineText.setText(hasCatalog ? "OFFLINE / CACHED" : "OFFLINE");
             onlineText.setTextFill(Color.web(colors.getGrid(), 0.7));
             syncText.setText(hasCatalog
                     ? "Showing cached catalog. " + err
                     : "Could not reach " + ContentService.REPO + ". " + err);
         } else if (hasCatalog) {
-            onlineDot.setStyle(UiKit.fontCss(9, true) + "-fx-text-fill: " + UiKit.toHex(peg) + ";");
+            onlineDot.setStyle(UiKit.fontCss(10, true) + "-fx-text-fill: " + UiKit.toHex(peg) + ";");
             onlineText.setText("CONNECTED");
             onlineText.setTextFill(Color.web(colors.getGrid(), 0.7));
             long t = service.getLastRefreshAt();
             syncText.setText(t > 0 ? "Synced with GitHub at " + TIME_FMT.format(Instant.ofEpochMilli(t)) : "Catalog loaded");
         } else {
-            onlineDot.setStyle(UiKit.fontCss(9, true) + "-fx-text-fill: " + UiKit.rgba(grid, 0.45) + ";");
+            onlineDot.setStyle(UiKit.fontCss(10, true) + "-fx-text-fill: " + UiKit.rgba(grid, 0.45) + ";");
             onlineText.setText("NOT LOADED");
             onlineText.setTextFill(Color.web(colors.getGrid(), 0.6));
             syncText.setText("Press REFRESH to load the catalog.");
@@ -993,6 +1000,38 @@ public class HubState implements State {
     // Карточки
     // ============================================================
 
+    private double computeCardWidth(double viewportW) {
+        double avail = Math.max(120, viewportW - 34);
+        int cols = Math.max(1, (int) Math.floor((avail + CARD_GAP) / (CARD_MIN_W + CARD_GAP)));
+        double w = Math.min(CARD_MAX_W, (avail - (cols - 1) * CARD_GAP) / cols);
+        // небольшой запас, чтобы округление в FlowPane не переносило последнюю карточку
+        w = Math.floor(w) - 1.0;
+        return Math.max(200, w);
+    }
+
+    private void onCardsViewportChanged(double viewportW) {
+        if (viewportW <= 0 || cardsPane == null) return;
+        double avail = Math.max(120, viewportW - 30) + 2;
+        cardsPane.setPrefWrapLength(avail);
+        double w = computeCardWidth(viewportW);
+        if (Math.abs(w - cardWidth) < 2.0) return;
+        cardWidth = w;
+        cardBandH = Math.round(cardWidth / CARD_ASPECT);
+        if (cardsRelayoutTimer == null) {
+            cardsRelayoutTimer = new PauseTransition(Duration.millis(110));
+            cardsRelayoutTimer.setOnFinished(e -> {
+                if (cardsPane != null && cardsScroll != null && mode == Mode.LIBRARY) {
+                    double v = cardsScroll.getVvalue();
+                    refreshCards();
+                    Platform.runLater(() -> {
+                        if (cardsScroll != null) cardsScroll.setVvalue(v);
+                    });
+                }
+            });
+        }
+        cardsRelayoutTimer.playFromStart();
+    }
+
     private void refreshCards() {
         if (cardsPane == null) return;
         cardsPane.getChildren().clear();
@@ -1016,8 +1055,8 @@ public class HubState implements State {
             stateBox.setVisible(true);
             stateBox.setManaged(true);
             if (!hasCatalog && catalogLoading) {
-                Label t = UiKit.label("Loading content catalog...", grid, 16, true);
-                Label s = UiKit.label("Fetching index from " + ContentService.REPO, Color.web(colors.getGrid(), 0.55), 11, false);
+                Label t = UiKit.label("Loading content catalog...", grid, 17, true);
+                Label s = UiKit.label("Fetching index from " + ContentService.REPO, Color.web(colors.getGrid(), 0.62), 12, false);
                 stateBox.getChildren().addAll(t, s);
             } else if (vis.isEmpty() && !query.isEmpty()) {
                 Label t = UiKit.label("Nothing found", grid, 17, true);
@@ -1058,9 +1097,9 @@ public class HubState implements State {
                 Label s = UiKit.label("There are no updates for your installed items right now.", Color.web(colors.getGrid(), 0.58), 11.5, false);
                 stateBox.getChildren().addAll(t, s);
             } else if (!hasCatalog && !catalogLoading) {
-                Label t = UiKit.label("Could not load the content library", grid, 17, true);
+                Label t = UiKit.label("Could not load the content library", grid, 18, true);
                 String err = service.getLastError().isEmpty() ? "No connection" : service.getLastError();
-                Label s = UiKit.label(err, Color.web(colors.getGrid(), 0.6), 11, false);
+                Label s = UiKit.label(err, Color.web(colors.getGrid(), 0.66), 12, false);
                 s.setWrapText(true);
                 s.setMaxWidth(360);
                 s.setTextAlignment(TextAlignment.CENTER);
@@ -1079,9 +1118,23 @@ public class HubState implements State {
         cardsPane.setManaged(true);
         if (cardsScroll != null) {
             double w = cardsScroll.getViewportBounds().getWidth();
-            if (w > 0) cardsPane.setPrefWrapLength(Math.max(200, w - 34));
+            if (w > 0) {
+                cardsPane.setPrefWrapLength(Math.max(120, w - 30));
+                double cw = computeCardWidth(w);
+                if (Math.abs(cw - cardWidth) >= 0.5) {
+                    cardWidth = cw;
+                    cardBandH = Math.round(cardWidth / CARD_ASPECT);
+                }
+            }
+        }
+        // FlowPane: ширина обёртки = viewport - отступы, но с запасом; при точном совпадении
+        // (2 карточки ровно в ширину) JavaFX может перенести вторую из-за округления.
+        if (cardsScroll != null) {
+            double w = cardsScroll.getViewportBounds().getWidth();
+            if (w > 0) cardsPane.setPrefWrapLength(Math.max(120, w - 30) + 2);
         }
         for (LibraryEntry e : vis) cardsPane.getChildren().add(buildCard(e));
+        schedulePendingScroll();
     }
 
     private static final class PrimaryAction {
@@ -1129,53 +1182,57 @@ public class HubState implements State {
         boolean isSel = e.key.equals(selectedKey);
         Color accent = accentFor(e.kind);
         boolean busy = e.key.equals(busyKey);
+        final double cw = cardWidth;
+        final double bh = cardBandH;
+        final double inner = cw - 28;
 
         VBox card = new VBox(0);
-        card.setPrefWidth(CARD_W);
-        card.setMinWidth(CARD_W);
-        card.setMaxWidth(CARD_W);
+        card.setPrefWidth(cw);
+        card.setMinWidth(cw);
+        card.setMaxWidth(cw);
 
-        Canvas band = buildBand(e, CARD_W, CARD_BAND_H);
+        Canvas band = buildBand(e, cw, bh);
         VBox body = new VBox(6);
-        body.setPadding(new Insets(10, 12, 10, 12));
+        body.setPadding(new Insets(11, 13, 11, 13));
 
         Label type = pill(e.kindLabel(), accent, bg);
-        Label size = UiKit.label(sizeText(e.size), Color.web(colors.getGrid(), 0.5), 10, true);
+        Label size = UiKit.label(sizeText(e.size), Color.web(colors.getGrid(), 0.55), 11, true);
         HBox top = new HBox(6, type, UiKit.spacer(), size);
         top.setAlignment(Pos.CENTER_LEFT);
 
-        Label title = UiKit.label(e.displayTitle(), grid, 15.5, true);
+        Label title = UiKit.label(e.displayTitle(), grid, 16.5, true);
         title.setWrapText(true);
-        title.setMaxWidth(316);
+        title.setMaxWidth(inner);
 
         String descText = e.description == null || e.description.trim().isEmpty()
-                ? defaultDescription(e) : clip(e.description, 112);
-        Label desc = UiKit.label(descText, Color.web(colors.getGrid(), 0.62), 11, false);
+                ? defaultDescription(e) : clip(e.description, 132);
+        Label desc = UiKit.label(descText, Color.web(colors.getGrid(), 0.66), 12, false);
         desc.setWrapText(true);
-        desc.setMaxWidth(316);
-        desc.setMinHeight(30);
+        desc.setMaxWidth(inner);
+        desc.setMinHeight(34);
 
-        Label stats = UiKit.label(statsLine(e), Color.web(colors.getGrid(), 0.55), 10.5, true);
+        Label stats = UiKit.label(statsLine(e), Color.web(colors.getGrid(), 0.58), 11.5, true);
         stats.setWrapText(false);
 
         HBox footer = new HBox(8);
         footer.setAlignment(Pos.CENTER_LEFT);
-        footer.setPadding(new Insets(2, 0, 0, 0));
-        footer.getChildren().add(statusBadge(e));
+        footer.setPadding(new Insets(3, 0, 0, 0));
+        if (e.status != LibraryEntry.Status.AVAILABLE) footer.getChildren().add(statusBadge(e));
         footer.getChildren().add(UiKit.spacer());
 
         if (busy) {
             cardBar = new ProgressBar(busyProgress);
-            cardBar.setPrefWidth(88);
-            cardBar.setMinWidth(88);
-            cardBar.setMaxWidth(88);
+            cardBar.setPrefWidth(96);
+            cardBar.setMinWidth(96);
+            cardBar.setMaxWidth(96);
             cardBar.setPrefHeight(8);
             cardBar.setStyle("-fx-accent: " + UiKit.toHex(signal) + ";");
-            cardPct = UiKit.label(progressText(), Color.web(colors.getGrid(), 0.72), 10, true);
+            cardPct = UiKit.label(progressText(), Color.web(colors.getGrid(), 0.75), 11, true);
             footer.getChildren().addAll(cardBar, cardPct);
         } else {
             PrimaryAction pa = primaryActionFor(e);
             Button act = UiKit.smallButton(pa.label, colors, pa.primary ? UiKit.ButtonKind.PRIMARY : UiKit.ButtonKind.SECONDARY);
+            act.setStyle(act.getStyle() + "-fx-font-size: 12.5px; -fx-padding: 5 13 5 13;");
             act.setDisable(pa.disabled);
             if (busyKey != null && !busy) act.setDisable(true);
             act.setOnAction(ev -> {
@@ -1251,9 +1308,9 @@ public class HubState implements State {
 
     private String defaultDescription(LibraryEntry e) {
         switch (e.kind) {
-            case MAP: return "Local map · " + e.localFile;
+            case MAP: return "Local map — not published to the catalog";
             case CIRCUIT: return e.circuit != null && e.circuit.description != null && !e.circuit.description.trim().isEmpty()
-                    ? clip(e.circuit.description, 112) : "Local integrated circuit";
+                    ? clip(e.circuit.description, 132) : "Local integrated circuit";
             default: return "Local texture pack";
         }
     }
@@ -1295,20 +1352,20 @@ public class HubState implements State {
 
     private Label pill(String text, Color fill, Color fg) {
         Label l = new Label(text);
-        l.setStyle(UiKit.fontCss(9.5, true)
+        l.setStyle(UiKit.fontCss(10.5, true)
                 + "-fx-text-fill: " + UiKit.toHex(fg) + ";"
                 + "-fx-background-color: " + UiKit.toHex(fill) + ";"
-                + "-fx-background-radius: 4; -fx-padding: 3 7 3 7;");
+                + "-fx-background-radius: 5; -fx-padding: 3 8 3 8;");
         return l;
     }
 
     private Label pillOutline(String text, Color color, double textAlpha, Color fill) {
         Label l = new Label(text);
-        l.setStyle(UiKit.fontCss(9.5, true)
+        l.setStyle(UiKit.fontCss(10.5, true)
                 + "-fx-text-fill: " + UiKit.rgba(color, textAlpha) + ";"
                 + "-fx-background-color: " + (fill == null ? "transparent" : UiKit.toHex(fill)) + ";"
-                + "-fx-border-color: " + UiKit.rgba(color, 0.30) + "; -fx-border-width: 1; -fx-border-radius: 4;"
-                + "-fx-background-radius: 4; -fx-padding: 2 6 2 6;");
+                + "-fx-border-color: " + UiKit.rgba(color, 0.32) + "; -fx-border-width: 1; -fx-border-radius: 5;"
+                + "-fx-background-radius: 5; -fx-padding: 3 7 3 7;");
         return l;
     }
 
@@ -1517,27 +1574,27 @@ public class HubState implements State {
         publishBar = null;
         publishStatus = null;
         if (adminPanelOpen) {
-            detailFooter.setVisible(false);
-            detailFooter.setManaged(false);
+            detailFooter.setVisible(true);
+            detailFooter.setManaged(true);
             buildAdminPanel();
             return;
         }
         if (publishKey != null) {
-            detailFooter.setVisible(false);
-            detailFooter.setManaged(false);
+            detailFooter.setVisible(true);
+            detailFooter.setManaged(true);
             buildPublishPanel();
             return;
         }
         if (newMapForm) {
-            detailFooter.setVisible(false);
-            detailFooter.setManaged(false);
+            detailFooter.setVisible(true);
+            detailFooter.setManaged(true);
             buildNewMapForm();
             return;
         }
         LibraryEntry e = selectedEntry();
         if (renameKey != null && e != null && renameKey.equals(e.key)) {
-            detailFooter.setVisible(false);
-            detailFooter.setManaged(false);
+            detailFooter.setVisible(true);
+            detailFooter.setManaged(true);
             buildRenameForm(e);
             return;
         }
@@ -1546,12 +1603,13 @@ public class HubState implements State {
         detailFooter.setManaged(e != null);
         if (e == null) {
             detailBox.getChildren().add(detailCaption("DETAILS"));
-            Label t = UiKit.label("Select an item", Color.web(colors.getGrid(), 0.6), 14, true);
+            Label t = UiKit.label("Select an item", Color.web(colors.getGrid(), 0.62), 15, true);
             Label s = UiKit.label("Pick a map, circuit or texture pack in the feed, or create a new map to start building.",
-                    Color.web(colors.getGrid(), 0.5), 11, false);
+                    Color.web(colors.getGrid(), 0.58), 12, false);
             s.setWrapText(true);
             s.setMaxWidth(310);
             detailBox.getChildren().addAll(t, s);
+            detailScroll.setVvalue(0);
             return;
         }
         boolean busy = e.key.equals(busyKey);
@@ -1561,32 +1619,35 @@ public class HubState implements State {
         Canvas prev = buildBand(e, DETAIL_W, DETAIL_BAND_H);
         detailBox.getChildren().add(prev);
 
-        Label title = UiKit.label(e.displayTitle(), grid, 20, true);
+        Label title = UiKit.label(e.displayTitle(), grid, 21, true);
         title.setWrapText(true);
         title.setMaxWidth(318);
         detailBox.getChildren().add(title);
 
         String meta = metaText(e);
-        Label metaL = UiKit.label(meta, Color.web(colors.getGrid(), 0.55), 10.5, true);
-        metaL.setWrapText(true);
-        metaL.setMaxWidth(318);
-        detailBox.getChildren().add(metaL);
+        if (!meta.isEmpty()) {
+            Label metaL = UiKit.label(meta, Color.web(colors.getGrid(), 0.6), 11.5, true);
+            metaL.setWrapText(true);
+            metaL.setMaxWidth(318);
+            detailBox.getChildren().add(metaL);
+        }
 
         HBox badges = new HBox(6, pill(e.kindLabel(), accent, bg), statusBadge(e));
         badges.setAlignment(Pos.CENTER_LEFT);
         detailBox.getChildren().add(badges);
 
         if (e.description != null && !e.description.trim().isEmpty()) {
-            Label desc = UiKit.label(e.description, Color.web(colors.getGrid(), 0.76), 12, false);
+            Label desc = UiKit.label(e.description, Color.web(colors.getGrid(), 0.78), 12.5, false);
             desc.setWrapText(true);
             desc.setMaxWidth(318);
             desc.setLineSpacing(2);
             detailBox.getChildren().add(desc);
         } else if (e.kind == ContentItem.Kind.CIRCUIT && e.circuit != null
                 && e.circuit.description != null && !e.circuit.description.trim().isEmpty()) {
-            Label desc = UiKit.label(e.circuit.description, Color.web(colors.getGrid(), 0.76), 12, false);
+            Label desc = UiKit.label(e.circuit.description, Color.web(colors.getGrid(), 0.78), 12.5, false);
             desc.setWrapText(true);
             desc.setMaxWidth(318);
+            desc.setLineSpacing(2);
             detailBox.getChildren().add(desc);
         }
 
@@ -1595,10 +1656,10 @@ public class HubState implements State {
             tags.setPrefWrapLength(318);
             for (String tag : e.tags) {
                 Label chip = new Label(tag);
-                chip.setStyle(UiKit.fontCss(9.5, true)
-                        + "-fx-text-fill: " + UiKit.rgba(grid, 0.7) + ";"
+                chip.setStyle(UiKit.fontCss(10.5, true)
+                        + "-fx-text-fill: " + UiKit.rgba(grid, 0.74) + ";"
                         + "-fx-background-color: " + UiKit.toHex(soft(grid, 0.9)) + ";"
-                        + "-fx-background-radius: 4; -fx-padding: 3 7 3 7;");
+                        + "-fx-background-radius: 5; -fx-padding: 3 8 3 8;");
                 tags.getChildren().add(chip);
             }
             detailBox.getChildren().add(tags);
@@ -1610,14 +1671,14 @@ public class HubState implements State {
             detailBox.getChildren().add(detailCaption("PALETTE"));
             detailBox.getChildren().add(buildPaletteGrid(e));
             if (!e.author.isEmpty()) {
-                Label author = UiKit.label("Author: " + e.author, Color.web(colors.getGrid(), 0.55), 10.5, true);
+                Label author = UiKit.label("Author: " + e.author, Color.web(colors.getGrid(), 0.6), 11.5, true);
                 detailBox.getChildren().add(author);
             }
         } else {
             detailBox.getChildren().add(buildStats(e));
         }
 
-        Label fileInfo = UiKit.label(fileInfoText(e), Color.web(colors.getGrid(), 0.52), 10.5, false);
+        Label fileInfo = UiKit.label(fileInfoText(e), Color.web(colors.getGrid(), 0.58), 11.5, false);
         fileInfo.setWrapText(true);
         fileInfo.setMaxWidth(318);
         detailBox.getChildren().add(fileInfo);
@@ -1632,24 +1693,20 @@ public class HubState implements State {
         if (e.item != null) {
             parts.add("v" + e.item.version);
             if (e.updated != null && !e.updated.isEmpty()) parts.add(e.updated);
-        } else if (e.kind == ContentItem.Kind.CIRCUIT && e.circuit != null) {
-            parts.add("ID " + e.circuit.id);
-        } else if (e.isLocal() && e.localFile != null && !e.localFile.isEmpty()) {
-            parts.add(e.localFile);
         }
-        if (e.status == LibraryEntry.Status.INSTALLED_MODIFIED || e.localModified) parts.add("local changes");
-        return String.join("   \u00B7   ", parts);
+        if (e.status == LibraryEntry.Status.INSTALLED_MODIFIED || e.localModified) parts.add("changed locally");
+        return String.join("  \u00B7  ", parts);
     }
 
     private Label detailCaption(String text) {
-        return UiKit.label(text, Color.web(colors.getGrid(), 0.46), 9.5, true);
+        return UiKit.label(text, Color.web(colors.getGrid(), 0.52), 11, true);
     }
 
     private void buildDetailFooter(LibraryEntry e, boolean busy) {
         detailFooter.getChildren().clear();
         if (busy) {
             detailStatus = UiKit.label(busyMessage == null || busyMessage.isEmpty() ? "Working..." : busyMessage,
-                    Color.web(colors.getGrid(), 0.68), 10.5, true);
+                    Color.web(colors.getGrid(), 0.72), 11.5, true);
             detailStatus.setWrapText(true);
             detailStatus.setMaxWidth(318);
             detailBar = new ProgressBar(busyProgress);
@@ -1718,12 +1775,13 @@ public class HubState implements State {
             action.setOnAction(ev -> pa.run.run());
         }
         // после setDisable (UiKit перекрашивает кнопку) возвращаем увеличенную высоту
-        action.setStyle(action.getStyle() + "-fx-font-size: 14px; -fx-pref-height: 40px; -fx-min-height: 40px;");
+        action.setStyle(action.getStyle() + "-fx-font-size: 15px; -fx-pref-height: 42px; -fx-min-height: 42px;");
         detailFooter.getChildren().add(action);
     }
 
     private Button smallAction(String text, boolean danger, Runnable run) {
         Button b = UiKit.smallButton(text, colors, danger ? UiKit.ButtonKind.DANGER : UiKit.ButtonKind.SECONDARY);
+        b.setStyle(b.getStyle() + "-fx-font-size: 12.5px; -fx-padding: 5 11 5 11;");
         b.setOnAction(ev -> run.run());
         return b;
     }
@@ -1752,26 +1810,14 @@ public class HubState implements State {
 
     private void buildNewMapForm() {
         detailBox.getChildren().add(detailCaption("NEW MAP"));
-        Label title = UiKit.label("Create a new map", grid, 18, true);
-        Label hint = UiKit.label("The map is saved to data/maps and opened in the editor right away.",
-                Color.web(colors.getGrid(), 0.58), 11, false);
-        hint.setWrapText(true);
-        hint.setMaxWidth(318);
+        Label title = UiKit.label("Create a new map", grid, 20, true);
+        Label hint = wrappedLabel("The map is saved to data/maps and opened in the editor right away.",
+                Color.web(colors.getGrid(), 0.68), 12.5, false, 318);
         TextField name = UiKit.field(colors, "", 48);
         name.setPromptText("Map name");
-        Label error = UiKit.label("", power, 10.5, true);
-        error.setWrapText(true);
-        error.setMaxWidth(318);
+        Label error = wrappedLabel("", power, 11.5, true, 318);
         error.setVisible(false);
         error.setManaged(false);
-
-        Button create = UiKit.button("CREATE & PLAY", colors, UiKit.ButtonKind.PRIMARY);
-        create.setMaxWidth(Double.MAX_VALUE);
-        create.setPrefHeight(40);
-        create.setMinHeight(40);
-        create.setStyle(create.getStyle() + "-fx-pref-height: 40px; -fx-min-height: 40px;");
-        Button cancel = UiKit.smallButton("CANCEL", colors, UiKit.ButtonKind.SECONDARY);
-        cancel.setMaxWidth(Double.MAX_VALUE);
 
         Runnable submit = () -> {
             String raw = name.getText() == null ? "" : name.getText().trim();
@@ -1802,40 +1848,31 @@ public class HubState implements State {
             newMapForm = false;
             playMapStem(raw);
         };
-        create.setOnAction(ev -> submit.run());
+        Button create = bigPrimaryButton("CREATE & PLAY", submit);
         name.setOnAction(ev -> submit.run());
-        cancel.setOnAction(ev -> {
+        Button cancel = footerSmallButton("CANCEL", UiKit.ButtonKind.SECONDARY, () -> {
             newMapForm = false;
             ensureSelection();
             refreshAll();
         });
 
-        VBox form = new VBox(10, title, hint, detailCaption("MAP NAME"), name, error, create, cancel);
-        detailBox.getChildren().add(form);
+        detailBox.getChildren().addAll(title, hint, detailCaption("MAP NAME"), name, error);
+        detailFooter.getChildren().addAll(create, cancel);
+        detailScroll.setVvalue(0);
         Platform.runLater(name::requestFocus);
     }
 
     private void buildRenameForm(LibraryEntry e) {
         detailBox.getChildren().add(detailCaption(e.kind == ContentItem.Kind.MAP ? "RENAME MAP" : "RENAME CIRCUIT"));
-        Label title = UiKit.label("Rename \"" + e.displayTitle() + "\"", grid, 16, true);
+        Label title = UiKit.label("Rename \"" + e.displayTitle() + "\"", grid, 19, true);
         title.setWrapText(true);
         title.setMaxWidth(318);
         String current = e.kind == ContentItem.Kind.MAP ? e.localStem() : e.displayTitle();
         TextField name = UiKit.field(colors, current, 48);
         name.setPromptText("New name");
-        Label error = UiKit.label("", power, 10.5, true);
-        error.setWrapText(true);
-        error.setMaxWidth(318);
+        Label error = wrappedLabel("", power, 11.5, true, 318);
         error.setVisible(false);
         error.setManaged(false);
-
-        Button save = UiKit.button("RENAME", colors, UiKit.ButtonKind.PRIMARY);
-        save.setMaxWidth(Double.MAX_VALUE);
-        save.setPrefHeight(40);
-        save.setMinHeight(40);
-        save.setStyle(save.getStyle() + "-fx-pref-height: 40px; -fx-min-height: 40px;");
-        Button cancel = UiKit.smallButton("CANCEL", colors, UiKit.ButtonKind.SECONDARY);
-        cancel.setMaxWidth(Double.MAX_VALUE);
 
         Runnable submit = () -> {
             String raw = name.getText() == null ? "" : name.getText().trim();
@@ -1888,15 +1925,16 @@ public class HubState implements State {
                 reloadIndex(LibraryIndex.localKey(ContentItem.Kind.CIRCUIT, newFile));
             }
         };
-        save.setOnAction(ev -> submit.run());
+        Button save = bigPrimaryButton("RENAME", submit);
         name.setOnAction(ev -> submit.run());
-        cancel.setOnAction(ev -> {
+        Button cancel = footerSmallButton("CANCEL", UiKit.ButtonKind.SECONDARY, () -> {
             renameKey = null;
             refreshDetail();
         });
 
-        VBox form = new VBox(10, title, detailCaption("NEW NAME"), name, error, save, cancel);
-        detailBox.getChildren().add(form);
+        detailBox.getChildren().addAll(title, detailCaption("NEW NAME"), name, error);
+        detailFooter.getChildren().addAll(save, cancel);
+        detailScroll.setVvalue(0);
         Platform.runLater(() -> {
             name.requestFocus();
             name.selectAll();
@@ -1934,7 +1972,7 @@ public class HubState implements State {
         b.setPrefHeight(40);
         b.setMinHeight(40);
         if (run != null) b.setOnAction(ev -> run.run());
-        b.setStyle(b.getStyle() + "-fx-font-size: 14px; -fx-pref-height: 40px; -fx-min-height: 40px;");
+        b.setStyle(b.getStyle() + "-fx-font-size: 15px; -fx-pref-height: 42px; -fx-min-height: 42px;");
         return b;
     }
 
@@ -1946,20 +1984,28 @@ public class HubState implements State {
         return l;
     }
 
+    private Button footerSmallButton(String text, UiKit.ButtonKind kind, Runnable run) {
+        Button b = UiKit.smallButton(text, colors, kind);
+        b.setMaxWidth(Double.MAX_VALUE);
+        b.setPrefHeight(32);
+        b.setMinHeight(32);
+        b.setStyle(b.getStyle() + "-fx-font-size: 12.5px; -fx-pref-height: 32px; -fx-min-height: 32px;");
+        if (run != null) b.setOnAction(ev -> run.run());
+        return b;
+    }
+
     private void buildAdminPanel() {
         detailBox.getChildren().add(detailCaption("ADMIN ACCESS"));
         if (AdminSession.isSignedIn()) {
-            Label title = wrappedLabel("Publishing enabled", grid, 18, true, 318);
-            Label who = wrappedLabel("Signed in as @" + AdminSession.login()
-                            + ". The admin code is kept in memory only and is not saved to disk.",
-                    Color.web(colors.getGrid(), 0.68), 11, false, 318);
-            Label how = wrappedLabel("Pick a local map, circuit or texture pack in the library and press PUBLISH TO REPOSITORY "
-                            + "(or PUBLISH UPDATE for items already in the catalog). Files, generated preview, .meta.json and index.json "
-                            + "are committed to " + ContentService.REPO + " in one commit.",
-                    Color.web(colors.getGrid(), 0.62), 11, false, 318);
-            Button signOut = UiKit.smallButton("SIGN OUT", colors, UiKit.ButtonKind.DANGER);
-            signOut.setMaxWidth(Double.MAX_VALUE);
-            signOut.setOnAction(ev -> {
+            Label title = wrappedLabel("Publishing enabled", grid, 20, true, 318);
+            Label who = wrappedLabel("Signed in as @" + AdminSession.login() + ". The admin code is kept in memory only.",
+                    Color.web(colors.getGrid(), 0.74), 12.5, false, 318);
+            Label how = wrappedLabel("Pick a local map, circuit or texture pack and press PUBLISH TO REPOSITORY or PUBLISH UPDATE. "
+                            + "Files, preview, .meta.json and index.json are committed to " + ContentService.REPO + " in one commit.",
+                    Color.web(colors.getGrid(), 0.68), 12, false, 318);
+            detailBox.getChildren().addAll(title, who, how);
+
+            Button signOut = footerSmallButton("SIGN OUT", UiKit.ButtonKind.DANGER, () -> {
                 AdminSession.signOut();
                 adminPanelOpen = false;
                 publishKey = null;
@@ -1968,29 +2014,28 @@ public class HubState implements State {
                 ensureSelection();
                 refreshAll();
             });
-            Button close = UiKit.smallButton("CLOSE", colors, UiKit.ButtonKind.SECONDARY);
-            close.setMaxWidth(Double.MAX_VALUE);
-            close.setOnAction(ev -> {
+            Button close = footerSmallButton("CLOSE", UiKit.ButtonKind.SECONDARY, () -> {
                 adminPanelOpen = false;
                 ensureSelection();
                 refreshAll();
             });
-            detailBox.getChildren().addAll(title, who, how, signOut, close);
+            detailFooter.getChildren().addAll(signOut, close);
+            detailScroll.setVvalue(0);
             return;
         }
 
-        Label title = wrappedLabel("Publish to repository", grid, 18, true, 318);
-        Label info = wrappedLabel("Enter the admin code — a GitHub fine-grained token with access only to " + ContentService.REPO
-                        + " and permission Contents: Read and write. GitHub verifies it on the server; without a valid code nothing can be uploaded. "
-                        + "The code is kept in memory until the app closes and is never written to disk.",
-                Color.web(colors.getGrid(), 0.66), 11, false, 318);
-        Label steps = wrappedLabel("GitHub → Settings → Developer settings → Fine-grained tokens: Repository access: Only "
-                        + ContentService.REPO + "; Permissions: Contents — Read and write; set a short expiry.",
-                Color.web(colors.getGrid(), 0.52), 10, false, 318);
+        Label title = wrappedLabel("Publish to repository", grid, 20, true, 318);
+        Label info = wrappedLabel("Enter the admin code — a GitHub fine-grained token for " + ContentService.REPO
+                        + " with permission Contents: Read and write. GitHub checks it on the server; the code is kept in memory only and never saved to disk.",
+                Color.web(colors.getGrid(), 0.72), 12.5, false, 318);
+        Label steps = wrappedLabel("GitHub → Settings → Developer settings → Fine-grained tokens: Only select repositories → "
+                        + ContentService.REPO + "; Permissions → Contents: Read and write; set a short expiry.",
+                Color.web(colors.getGrid(), 0.6), 11.5, false, 318);
         detailBox.getChildren().addAll(title, info, steps, detailCaption("ADMIN CODE"));
 
         PasswordField code = new PasswordField();
         code.setPromptText("Admin code (GitHub token)");
+        code.setPrefHeight(36);
         code.setMaxWidth(Double.MAX_VALUE);
         UiKit.styleField(code, colors, false);
         code.focusedProperty().addListener((o, was, now) -> UiKit.styleField(code, colors, now));
@@ -1998,19 +2043,20 @@ public class HubState implements State {
             if (b != null && b.length() > 512) code.setText(a);
         });
         code.setDisable(adminBusy);
+        detailBox.getChildren().add(code);
 
         boolean hasErr = adminError != null && !adminError.isEmpty();
-        Label error = wrappedLabel(hasErr ? adminError : "", power, 10.5, true, 318);
-        error.setVisible(hasErr);
-        error.setManaged(hasErr);
-
-        detailBox.getChildren().addAll(code, error);
+        if (hasErr) {
+            Label error = wrappedLabel(adminError, power, 11.5, true, 318);
+            detailBox.getChildren().add(error);
+        }
 
         if (adminBusy) {
-            Label checking = wrappedLabel("Checking admin code with GitHub...", Color.web(colors.getGrid(), 0.62), 11, true, 318);
+            Label checking = wrappedLabel("Checking admin code with GitHub...", Color.web(colors.getGrid(), 0.7), 12, true, 318);
             Button wait = bigPrimaryButton("CHECKING...", null);
             wait.setDisable(true);
-            detailBox.getChildren().addAll(checking, wait);
+            detailFooter.getChildren().addAll(checking, wait);
+            detailScroll.setVvalue(0);
             return;
         }
 
@@ -2048,17 +2094,15 @@ public class HubState implements State {
         };
         Button signIn = bigPrimaryButton("SIGN IN", submit);
         code.setOnAction(ev -> submit.run());
-        Button tokenPage = UiKit.smallButton("CREATE GITHUB TOKEN", colors, UiKit.ButtonKind.SECONDARY);
-        tokenPage.setMaxWidth(Double.MAX_VALUE);
-        tokenPage.setOnAction(ev -> openInBrowser("https://github.com/settings/personal-access-tokens/new"));
-        Button cancel = UiKit.smallButton("CANCEL", colors, UiKit.ButtonKind.SECONDARY);
-        cancel.setMaxWidth(Double.MAX_VALUE);
-        cancel.setOnAction(ev -> {
+        Button tokenPage = footerSmallButton("CREATE GITHUB TOKEN", UiKit.ButtonKind.SECONDARY,
+                () -> openInBrowser("https://github.com/settings/personal-access-tokens/new"));
+        Button cancel = footerSmallButton("CANCEL", UiKit.ButtonKind.SECONDARY, () -> {
             adminPanelOpen = false;
             ensureSelection();
             refreshAll();
         });
-        detailBox.getChildren().addAll(signIn, tokenPage, cancel);
+        detailFooter.getChildren().addAll(signIn, tokenPage, cancel);
+        detailScroll.setVvalue(0);
         Platform.runLater(code::requestFocus);
     }
 
@@ -2134,9 +2178,13 @@ public class HubState implements State {
         detailBox.getChildren().add(detailCaption(update ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY"));
 
         if (publishBusy) {
-            Label title = wrappedLabel(e.displayTitle(), grid, 18, true, 318);
+            Canvas prev = buildBand(e, DETAIL_W, 104);
+            Label title = wrappedLabel(e.displayTitle(), grid, 20, true, 318);
+            Label note = wrappedLabel("Uploading files, preview and index.json as one commit. Do not close the app.",
+                    Color.web(colors.getGrid(), 0.62), 12, false, 318);
+            detailBox.getChildren().addAll(prev, title, note);
             publishStatus = wrappedLabel(publishMessage == null || publishMessage.isEmpty() ? "Publishing..." : publishMessage,
-                    Color.web(colors.getGrid(), 0.68), 10.5, true, 318);
+                    Color.web(colors.getGrid(), 0.78), 12, true, 318);
             publishBar = new ProgressBar(publishProgress);
             publishBar.setPrefWidth(318);
             publishBar.setMaxWidth(318);
@@ -2144,44 +2192,58 @@ public class HubState implements State {
             publishBar.setStyle("-fx-accent: " + UiKit.toHex(signal) + ";");
             Button wait = bigPrimaryButton("PUBLISHING...", null);
             wait.setDisable(true);
-            Label hint = wrappedLabel("Uploading files, preview, .meta.json and index.json as one commit. Do not close the app.",
-                    Color.web(colors.getGrid(), 0.5), 10, false, 318);
-            detailBox.getChildren().addAll(title, publishBar, publishStatus, wait, hint);
+            detailFooter.getChildren().addAll(publishStatus, publishBar, wait);
+            detailScroll.setVvalue(0);
             return;
         }
         if (publishDraft == null || !e.key.equals(publishDraft.key)) publishDraft = defaultPublishDraft(e);
         final PublishDraft d = publishDraft;
 
-        Canvas prev = buildBand(e, DETAIL_W, DETAIL_BAND_H);
+        Canvas prev = buildBand(e, DETAIL_W, 104);
         detailBox.getChildren().add(prev);
-        Label title = wrappedLabel(d.title, grid, 18, true, 318);
+        Label title = wrappedLabel(d.title, grid, 20, true, 318);
         detailBox.getChildren().add(title);
         String badgeText = update ? "UPDATE  v" + e.item.version + " \u2192 v" + d.version : "NEW ITEM";
         HBox badges = new HBox(6, pill(e.kindLabel(), accentFor(e.kind), bg), pill(badgeText, update ? power : peg, bg));
         badges.setAlignment(Pos.CENTER_LEFT);
         detailBox.getChildren().add(badges);
 
-        detailBox.getChildren().add(detailCaption("TITLE"));
+        VBox fields = new VBox(7);
+        fields.getChildren().add(detailCaption("TITLE"));
         TextField titleF = UiKit.field(colors, d.title, 80);
         titleF.setPromptText("Title");
-        detailBox.getChildren().add(titleF);
+        fields.getChildren().add(titleF);
 
-        detailBox.getChildren().add(detailCaption("AUTHOR"));
+        HBox authorVer = new HBox(10);
+        VBox authorBox = new VBox(7);
+        VBox verBox = new VBox(7);
+        authorBox.getChildren().add(detailCaption("AUTHOR"));
         TextField authorF = UiKit.field(colors, d.author, 60);
         authorF.setPromptText("Author");
-        detailBox.getChildren().add(authorF);
+        authorBox.getChildren().add(authorF);
+        HBox.setHgrow(authorBox, Priority.ALWAYS);
+        authorF.setMaxWidth(Double.MAX_VALUE);
+        verBox.getChildren().add(detailCaption("VERSION"));
+        TextField verF = UiKit.field(colors, d.version, 5);
+        verF.setPrefWidth(74);
+        verF.setMinWidth(74);
+        verF.setMaxWidth(74);
+        verF.setAlignment(Pos.CENTER);
+        verBox.getChildren().add(verF);
+        authorVer.getChildren().addAll(authorBox, verBox);
+        fields.getChildren().add(authorVer);
 
-        detailBox.getChildren().add(detailCaption("TAGS (COMMA SEPARATED)"));
+        fields.getChildren().add(detailCaption("TAGS (COMMA SEPARATED)"));
         TextField tagsF = UiKit.field(colors, d.tags, 200);
         tagsF.setPromptText("cpu, 8-bit, guide");
-        detailBox.getChildren().add(tagsF);
+        fields.getChildren().add(tagsF);
 
-        detailBox.getChildren().add(detailCaption("DESCRIPTION"));
+        fields.getChildren().add(detailCaption("DESCRIPTION"));
         TextArea descF = new TextArea(d.description == null ? "" : d.description);
         descF.setWrapText(true);
-        descF.setPrefRowCount(3);
-        descF.setPrefHeight(74);
-        descF.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px;"
+        descF.setPrefRowCount(2);
+        descF.setPrefHeight(62);
+        descF.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12.5px;"
                 + "-fx-background-color: " + UiKit.toHex(bg) + ";"
                 + "-fx-text-fill: " + UiKit.toHex(grid) + ";"
                 + "-fx-control-inner-background: " + UiKit.toHex(bg) + ";"
@@ -2193,38 +2255,26 @@ public class HubState implements State {
         descF.textProperty().addListener((o, a, b) -> {
             if (b != null && b.length() > 500) descF.setText(a);
         });
-        detailBox.getChildren().add(descF);
+        fields.getChildren().add(descF);
+        detailBox.getChildren().add(fields);
 
-        detailBox.getChildren().add(detailCaption("VERSION"));
-        TextField verF = UiKit.field(colors, d.version, 5);
-        verF.setPrefWidth(90);
-        verF.setMaxWidth(90);
-        verF.setAlignment(Pos.CENTER);
-        detailBox.getChildren().add(verF);
-
-        detailBox.getChildren().add(detailCaption("REPOSITORY FILES"));
-        Label files = wrappedLabel(ContentPublisher.describeTarget(e) + " \u00B7 preview 640\u00D7260 PNG",
-                Color.web(colors.getGrid(), 0.56), 10, false, 318);
-        detailBox.getChildren().add(files);
-
-        if (publishError != null && !publishError.isEmpty()) {
-            Label err = wrappedLabel(publishError, power, 10.5, true, 318);
-            detailBox.getChildren().add(err);
-        }
+        Label files = wrappedLabel(ContentPublisher.describeTarget(e),
+                Color.web(colors.getGrid(), 0.64), 11.5, false, 318);
+        detailBox.getChildren().addAll(detailCaption("REPOSITORY FILES"), files);
 
         Runnable submit = () -> submitPublish(e, d, titleF, authorF, tagsF, descF, verF);
+        if (publishError != null && !publishError.isEmpty()) {
+            detailFooter.getChildren().add(wrappedLabel(publishError, power, 11.5, true, 318));
+        }
         Button publish = bigPrimaryButton("PUBLISH", submit);
-        Button cancel = UiKit.smallButton("CANCEL", colors, UiKit.ButtonKind.SECONDARY);
-        cancel.setMaxWidth(Double.MAX_VALUE);
-        cancel.setOnAction(ev -> {
+        Button cancel = footerSmallButton("CANCEL", UiKit.ButtonKind.SECONDARY, () -> {
             publishKey = null;
             publishDraft = null;
             publishError = "";
             refreshAll();
         });
-        Label hint = wrappedLabel("One commit to " + ContentService.REPO + ": files, preview, .meta.json and index.json. The admin code is never included.",
-                Color.web(colors.getGrid(), 0.48), 9.5, false, 318);
-        detailBox.getChildren().addAll(publish, cancel, hint);
+        detailFooter.getChildren().addAll(publish, cancel);
+        detailScroll.setVvalue(0);
         Platform.runLater(titleF::requestFocus);
     }
 
@@ -2342,11 +2392,33 @@ public class HubState implements State {
         }
         setNotice("Published \"" + res.title + "\" to repository (v" + res.version + ")", false);
         if (mode == Mode.LIBRARY) {
-            rememberScroll();
+            pendingScrollKey = res.itemKey;
             reloadIndex(res.itemKey);
-            restoreScrollSoon();
             refreshChrome();
         }
+    }
+
+    private void schedulePendingScroll() {
+        if (pendingScrollKey == null) return;
+        Platform.runLater(() -> {
+            if (pendingScrollKey == null || cardsScroll == null || cardsHost == null) return;
+            VBox node = cardNodes.get(pendingScrollKey);
+            if (node == null || node.getScene() == null) return;
+            cardsHost.applyCss();
+            cardsHost.layout();
+            double contentH = cardsHost.getHeight();
+            double viewH = cardsScroll.getViewportBounds().getHeight();
+            double max = contentH - viewH;
+            if (max <= 0) {
+                cardsScroll.setVvalue(0);
+                pendingScrollKey = null;
+                return;
+            }
+            double y = node.getBoundsInParent().getMinY();
+            double target = Math.max(0, Math.min(1, (y - 14) / max));
+            cardsScroll.setVvalue(target);
+            pendingScrollKey = null;
+        });
     }
 
     public boolean isAdminPanelOpen() {
@@ -2388,28 +2460,26 @@ public class HubState implements State {
     private String fileInfoText(LibraryEntry e) {
         String size = sizeText(e.size);
         if (e.isLocal()) {
+            String dir = e.kind == ContentItem.Kind.MAP ? "maps/" : e.kind == ContentItem.Kind.CIRCUIT ? "circuits/" : "texturepacks/";
             StringBuilder s = new StringBuilder();
-            s.append("Stored locally");
-            if (e.localFile != null && !e.localFile.isEmpty()) s.append(" as ").append(e.localFile);
-            s.append(" (").append(size).append(")");
-            if (e.localModified) s.append("  \u00B7  local changes detected");
-            if (e.status == LibraryEntry.Status.INSTALLED_MODIFIED) s.append("  \u00B7  edited after install");
+            s.append("data/").append(dir).append(e.localFile).append("  \u00B7  ").append(size);
+            if (e.localModified || e.status == LibraryEntry.Status.INSTALLED_MODIFIED) s.append("  \u00B7  modified locally");
+            if (e.status == LibraryEntry.Status.UPDATE && e.item != null) s.append("  \u00B7  update to v").append(e.item.version).append(" available");
+            else if (e.item != null) s.append("  \u00B7  catalog v").append(e.item.version);
+            else s.append("  \u00B7  local only");
             if (e.kind == ContentItem.Kind.TEXTUREPACK
                     && e.isActiveTexturepack(config.getCurrentTexturepack())) {
-                s.append("  \u00B7  active now");
+                s.append("  \u00B7  active");
             }
-            if (e.item != null) s.append("  \u00B7  linked to catalog item");
-            else s.append("  \u00B7  local only");
             return s.toString();
         }
         if (e.status == LibraryEntry.Status.UPDATE) {
-            return "Update available \u00B7 " + size + " \u00B7 your local copy is replaced by the new version";
+            return "Update: " + size + "  \u00B7  installed copy will be replaced";
         }
         if (e.status == LibraryEntry.Status.LOCAL) {
-            return size + " \u00B7 a different local file with this name exists"
-                    + (e.localFile.isEmpty() ? "" : " (" + e.localFile + ")");
+            return size + "  \u00B7  different local file with this name";
         }
-        return "Download size " + size + " \u00B7 SHA-256 verified \u00B7 from " + ContentService.REPO;
+        return "Download: " + size + "  \u00B7  SHA-256 verified  \u00B7  " + ContentService.REPO;
     }
 
     // ============================================================
@@ -2427,15 +2497,23 @@ public class HubState implements State {
         }
 
         void add(String caption, String value) {
+            addTile(caption, value, w);
+        }
+
+        void addWide(String caption, String value) {
+            addTile(caption, value, 2 * w + 7);
+        }
+
+        private void addTile(String caption, String value, double width) {
             VBox tile = new VBox(2);
-            tile.setPrefWidth(w);
-            tile.setMinWidth(w);
-            tile.setMaxWidth(w);
-            tile.setPadding(new Insets(7, 9, 7, 9));
+            tile.setPrefWidth(width);
+            tile.setMinWidth(width);
+            tile.setMaxWidth(width);
+            tile.setPadding(new Insets(8, 10, 8, 10));
             tile.setStyle("-fx-background-color: " + UiKit.toHex(soft(grid, 0.93)) + ";"
-                    + "-fx-background-radius: 6;");
-            Label v = UiKit.label(value == null ? "-" : value, grid, 13, true);
-            Label c = UiKit.label(caption, Color.web(colors.getGrid(), 0.5), 9, true);
+                    + "-fx-background-radius: 7;");
+            Label v = UiKit.label(value == null ? "-" : value, grid, 15, true);
+            Label c = UiKit.label(caption, Color.web(colors.getGrid(), 0.56), 10.5, true);
             tile.getChildren().addAll(v, c);
             getChildren().add(tile);
         }
@@ -2465,7 +2543,7 @@ public class HubState implements State {
                 if (e.item != null) g.add("Layers", String.valueOf(e.item.layers));
                 g.add("Text blocks", String.valueOf(s.texts));
                 g.add("Total blocks", String.valueOf(s.totalBlocks));
-                g.add("Modified", s.lastModifiedPretty);
+                g.addWide("Modified", s.lastModifiedPretty);
             } else if (e.item != null) {
                 ContentItem it = e.item;
                 g.add("Logic gates", String.valueOf(it.logicGates));
@@ -2526,7 +2604,7 @@ public class HubState implements State {
                     ContentPreviewLoader.requestSprite(e.item, spr, img -> drawSpriteTile(tile, img, e, spr));
                 }
             }
-            Label name = UiKit.label(spr.toUpperCase(Locale.ROOT), Color.web(colors.getGrid(), 0.58), 8, true);
+            Label name = UiKit.label(spr.toUpperCase(Locale.ROOT), Color.web(colors.getGrid(), 0.64), 9.5, true);
             VBox cell = new VBox(3, tile, name);
             cell.setAlignment(Pos.CENTER);
             cell.setPrefWidth(60);
@@ -2615,9 +2693,9 @@ public class HubState implements State {
             sw.setMinSize(18, 18);
             sw.setStyle("-fx-background-color: " + UiKit.toHex(c) + "; -fx-background-radius: 4;"
                     + "-fx-border-color: " + UiKit.rgba(grid, 0.35) + "; -fx-border-radius: 4; -fx-border-width: 1;");
-            Label l = UiKit.label(hex.toUpperCase(Locale.ROOT), Color.web(colors.getGrid(), 0.72), 9, true);
+            Label l = UiKit.label(hex.toUpperCase(Locale.ROOT), Color.web(colors.getGrid(), 0.78), 10.5, true);
             chip.getChildren().addAll(sw, l);
-            Label cap = UiKit.label(k, Color.web(colors.getGrid(), 0.5), 8.5, true);
+            Label cap = UiKit.label(k, Color.web(colors.getGrid(), 0.56), 10, true);
             tile.getChildren().addAll(chip, cap);
             g.getChildren().add(tile);
         }
@@ -2709,8 +2787,10 @@ public class HubState implements State {
         if (scale > 1.15) scale = 1.15;
         holder.setScaleX(scale);
         holder.setScaleY(scale);
-        holder.setLayoutX((w - EDITOR_W * scale) / 2.0);
-        holder.setLayoutY((h - EDITOR_H * scale) / 2.0);
+        // Масштаб Group применяется вокруг центра, поэтому layoutX/Y задаём без учёта scale:
+        // визуальный левый край = layoutX + W*(1-scale)/2 = (w - W*scale)/2.
+        holder.setLayoutX((w - EDITOR_W) / 2.0);
+        holder.setLayoutY((h - EDITOR_H) / 2.0);
     }
 
     /** Закрывает встроенный редактор и возвращается в библиотеку с обновлением индекса. */
@@ -2976,7 +3056,7 @@ public class HubState implements State {
         stripe.setStyle("-fx-background-color: " + UiKit.toHex(signal) + ";");
 
         Label title = UiKit.label("REPLACE EXISTING FILE?", grid, 17, true);
-        Label existing = UiKit.label("Local file: " + cf.existingLocalFile, Color.web(colors.getGrid(), 0.62), 11, true);
+        Label existing = UiKit.label("Local file: " + cf.existingLocalFile, Color.web(colors.getGrid(), 0.68), 12, true);
         existing.setWrapText(true);
         existing.setMaxWidth(520);
         VBox head = new VBox(4, title, existing);
@@ -2991,10 +3071,10 @@ public class HubState implements State {
         message.setMinHeight(Region.USE_PREF_SIZE);
 
         String info = item.displayTitle() + "   \u00B7   " + sizeText(item.size);
-        Label infoL = UiKit.label(info, Color.web(colors.getGrid(), 0.58), 11, true);
+        Label infoL = UiKit.label(info, Color.web(colors.getGrid(), 0.64), 12, true);
         Label hint = null;
         if (item.kind == ContentItem.Kind.MAP || item.kind == ContentItem.Kind.TEXTUREPACK) {
-            hint = UiKit.label("KEEP BOTH saves the repository copy with a \" (2)\" suffix.", Color.web(colors.getGrid(), 0.5), 10.5, false);
+            hint = UiKit.label("KEEP BOTH saves the repository copy with a \" (2)\" suffix.", Color.web(colors.getGrid(), 0.58), 11.5, false);
             hint.setWrapText(true);
             hint.setMaxWidth(520);
         }
@@ -3114,10 +3194,7 @@ public class HubState implements State {
         Button help = UiKit.smallButton("HELP", colors, UiKit.ButtonKind.SECONDARY);
         help.setMaxWidth(Double.MAX_VALUE);
         help.setOnAction(e -> HelpDialog.show());
-        Label hint = UiKit.label("RESTART marks settings that apply after relaunch.", Color.web(colors.getGrid(), 0.48), 9.5, false);
-        hint.setWrapText(true);
-        hint.setMaxWidth(210);
-        VBox bottom = new VBox(8, divider(), back, help, hint);
+        VBox bottom = new VBox(8, divider(), back, help);
         side.getChildren().addAll(grow, bottom);
         return side;
     }
@@ -3126,9 +3203,9 @@ public class HubState implements State {
         BorderPane main = new BorderPane();
         main.setStyle(bgStyle());
 
-        Label title = UiKit.label(settingsSection == SettingsSection.ALL ? "SETTINGS" : settingsSection.title, grid, 22, true);
+        Label title = UiKit.label(settingsSection == SettingsSection.ALL ? "SETTINGS" : settingsSection.title, grid, 23, true);
         Label sub = UiKit.label("Changes save automatically   \u00B7   RESTART applies on relaunch",
-                Color.web(colors.getGrid(), 0.58), 11, true);
+                Color.web(colors.getGrid(), 0.62), 12, true);
         VBox titles = new VBox(3, title, sub);
         titles.setAlignment(Pos.CENTER_LEFT);
         HBox top = new HBox(14, titles, UiKit.spacer());
@@ -3175,11 +3252,11 @@ public class HubState implements State {
     }
 
     private HBox buildSettingsBottomBar() {
-        Label hint = UiKit.label("ESC — back to library  ·  H — help  ·  Settings are stored in data/config.json",
-                Color.web(colors.getGrid(), 0.48), 10, false);
+        Label hint = UiKit.label("ESC — back to library  ·  H — help",
+                Color.web(colors.getGrid(), 0.55), 11, false);
         HBox bar = new HBox(12, hint, UiKit.spacer());
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(8, 18, 8, 18));
+        bar.setPadding(new Insets(9, 18, 9, 18));
         bar.setStyle("-fx-background-color: " + UiKit.toHex(soft(grid, 0.94)) + ";"
                 + "-fx-border-color: " + UiKit.rgba(grid, 0.18) + "; -fx-border-width: 1 0 0 0;");
         return bar;
@@ -3188,17 +3265,17 @@ public class HubState implements State {
     private VBox buildAboutPane() {
         List<Node> nodes = new ArrayList<>();
         nodes.add(detailCaption("ABOUT"));
-        nodes.add(UiKit.label("LOGICA-SANDBOX", grid, 20, true));
-        nodes.add(UiKit.label("Version " + AppVersion.current(), Color.web(colors.getGrid(), 0.62), 11.5, true));
+        nodes.add(UiKit.label("LOGICA-SANDBOX", grid, 21, true));
+        nodes.add(UiKit.label("Version " + AppVersion.current(), Color.web(colors.getGrid(), 0.68), 12.5, true));
         Label desc = UiKit.label("A logic sandbox: build maps from logic blocks, reuse integrated circuits and restyle the editor with texture packs.",
-                Color.web(colors.getGrid(), 0.62), 11, false);
+                Color.web(colors.getGrid(), 0.68), 12.5, false);
         desc.setWrapText(true);
         desc.setMaxWidth(318);
         nodes.add(desc);
 
         nodes.add(detailCaption("ACTIVE TEXTURE PACK"));
         String pack = config.getCurrentTexturepack();
-        nodes.add(UiKit.label(pack, grid, 16, true));
+        nodes.add(UiKit.label(pack, grid, 18, true));
         FlowPane swatches = new FlowPane(6, 6);
         swatches.setPrefWrapLength(318);
         swatches.setMaxWidth(318);
@@ -3217,11 +3294,14 @@ public class HubState implements State {
         nodes.add(swatches);
         Button packsBtn = UiKit.smallButton("BROWSE TEXTURE PACKS", colors, UiKit.ButtonKind.SECONDARY);
         packsBtn.setMaxWidth(Double.MAX_VALUE);
+        packsBtn.setPrefHeight(32);
+        packsBtn.setMinHeight(32);
+        packsBtn.setStyle(packsBtn.getStyle() + "-fx-font-size: 12.5px; -fx-pref-height: 32px; -fx-min-height: 32px;");
         packsBtn.setOnAction(e -> showLibraryPacks());
         nodes.add(packsBtn);
 
         nodes.add(detailCaption("DATA FOLDER"));
-        Label path = UiKit.label(String.valueOf(Config.getDataDir().toAbsolutePath()), Color.web(colors.getGrid(), 0.68), 10.5, false);
+        Label path = UiKit.label(String.valueOf(Config.getDataDir().toAbsolutePath()), Color.web(colors.getGrid(), 0.72), 11.5, false);
         path.setWrapText(true);
         path.setMaxWidth(318);
         nodes.add(path);
@@ -3234,7 +3314,7 @@ public class HubState implements State {
                 "F4 — circuit library in the editor",
                 "Ctrl+I — create circuit from selection"
         }) {
-            nodes.add(UiKit.label(line, Color.web(colors.getGrid(), 0.66), 10.5, true));
+            nodes.add(UiKit.label(line, Color.web(colors.getGrid(), 0.72), 12, true));
         }
 
         VBox box = new VBox(11);
@@ -3350,7 +3430,7 @@ public class HubState implements State {
                 config.isAutoCheckUpdates(), false, config::setAutoCheckUpdates);
 
         Label title = UiKit.label("Application version", Color.web(colors.getGrid()), 15, true);
-        updateStatusLabel = UiKit.label("", Color.web(colors.getGrid(), 0.6), 12, false);
+        updateStatusLabel = UiKit.label("", Color.web(colors.getGrid(), 0.68), 13, false);
         updateStatusLabel.setWrapText(true);
         VBox texts = new VBox(3, title, updateStatusLabel);
         HBox.setHgrow(texts, Priority.ALWAYS);
@@ -3414,7 +3494,7 @@ public class HubState implements State {
     }
 
     private VBox settingsGroup(String titleText, VBox rowsContainer) {
-        Label title = UiKit.label(titleText, Color.web(colors.getGrid(), 0.62), 12.5, true);
+        Label title = UiKit.label(titleText, Color.web(colors.getGrid(), 0.68), 14, true);
         title.setPadding(new Insets(0, 2, 0, 2));
 
         rowsContainer.setFillWidth(true);
@@ -3446,8 +3526,8 @@ public class HubState implements State {
         titleRow.setAlignment(Pos.CENTER_LEFT);
         titleRow.getChildren().add(label);
         if (restartRequired) {
-            Label marker = UiKit.label("RESTART", Color.web(colors.getPower()), 10, true);
-            marker.setStyle(UiKit.fontCss(10, true)
+            Label marker = UiKit.label("RESTART", Color.web(colors.getPower()), 11, true);
+            marker.setStyle(UiKit.fontCss(11, true)
                     + "-fx-text-fill: " + colors.getPower() + ";"
                     + "-fx-border-color: " + UiKit.rgba(Color.web(colors.getPower()), 0.55) + ";"
                     + "-fx-border-width: 1; -fx-border-radius: 3; -fx-background-radius: 3;"
@@ -3458,7 +3538,7 @@ public class HubState implements State {
 
         VBox texts = new VBox(3, titleRow);
         if (hintText != null && !hintText.isEmpty()) {
-            Label hint = UiKit.label(hintText, Color.web(colors.getGrid(), 0.58), 12, false);
+            Label hint = UiKit.label(hintText, Color.web(colors.getGrid(), 0.64), 12.5, false);
             hint.setWrapText(true);
             texts.getChildren().add(hint);
         }
@@ -3844,11 +3924,16 @@ public class HubState implements State {
             return;
         }
         if (isTextInputFocused()) {
-            if (code == KeyCode.ESCAPE && mode == Mode.LIBRARY && searchField != null && searchField.isFocused()) {
-                if (query != null && !query.isEmpty()) searchField.clear();
-                event.consume();
+            if (code == KeyCode.ESCAPE) {
+                if (mode == Mode.LIBRARY && searchField != null && searchField.isFocused()) {
+                    if (query != null && !query.isEmpty()) searchField.clear();
+                    event.consume();
+                    return;
+                }
+                if (detailBox != null) detailBox.requestFocus();
+            } else {
+                return;
             }
-            return;
         }
         if (code == KeyCode.H) {
             HelpDialog.show();
@@ -3858,7 +3943,19 @@ public class HubState implements State {
             if (mode == Mode.SETTINGS) {
                 leaveSettings();
             } else if (mode == Mode.LIBRARY) {
-                if (newMapForm || renameKey != null) {
+                if (adminBusy || publishBusy) {
+                    // не закрываем панель во время сетевой операции
+                } else if (adminPanelOpen) {
+                    adminPanelOpen = false;
+                    adminError = "";
+                    ensureSelection();
+                    refreshAll();
+                } else if (publishKey != null) {
+                    publishKey = null;
+                    publishDraft = null;
+                    publishError = "";
+                    refreshAll();
+                } else if (newMapForm || renameKey != null) {
                     newMapForm = false;
                     renameKey = null;
                     ensureSelection();

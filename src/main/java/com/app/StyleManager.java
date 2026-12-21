@@ -107,6 +107,34 @@ public class StyleManager {
                     "\n" +
                     ".dialog-pane .header-panel {\n" +
                     "    -fx-background-color: %s;\n" +
+                    "}\n" +
+                    "\n" +
+                    ".scroll-bar:vertical, .scroll-bar:horizontal {\n" +
+                    "    -fx-background-color: %s;\n" +
+                    "}\n" +
+                    "\n" +
+                    ".scroll-bar .track, .scroll-bar .track-background {\n" +
+                    "    -fx-background-color: %s;\n" +
+                    "    -fx-border-color: transparent;\n" +
+                    "}\n" +
+                    "\n" +
+                    ".scroll-bar .thumb {\n" +
+                    "    -fx-background-color: %s;\n" +
+                    "    -fx-background-radius: 4;\n" +
+                    "}\n" +
+                    "\n" +
+                    ".scroll-bar .increment-button, .scroll-bar .decrement-button {\n" +
+                    "    -fx-background-color: transparent;\n" +
+                    "    -fx-padding: 2;\n" +
+                    "}\n" +
+                    "\n" +
+                    ".scroll-bar .increment-arrow, .scroll-bar .decrement-arrow {\n" +
+                    "    -fx-shape: \" \";\n" +
+                    "    -fx-padding: 0;\n" +
+                    "}\n" +
+                    "\n" +
+                    ".corner {\n" +
+                    "    -fx-background-color: %s;\n" +
                     "}\n";
 
     public static String generateCSS() {
@@ -173,6 +201,11 @@ public class StyleManager {
             String dialogBg = colors.getBackground();
             String dialogHeader = colors.getSignalOn();
 
+            javafx.scene.paint.Color gridC = javafx.scene.paint.Color.web(colors.getGrid());
+            String scrollThumb = String.format(java.util.Locale.ROOT, "rgba(%d,%d,%d,0.42)",
+                    (int) Math.round(gridC.getRed() * 255), (int) Math.round(gridC.getGreen() * 255),
+                    (int) Math.round(gridC.getBlue() * 255));
+
             return String.format(CSS_TEMPLATE,
                     buttonBgNormal, buttonTextNormal,
                     buttonBgHover, buttonTextHover,
@@ -181,7 +214,8 @@ public class StyleManager {
                     mapRowBgHover,
                     emptyTextColor, titleColor,
                     iconTextNormal, iconBgHover, iconTextHover, iconBgPressed, iconTextPressed,
-                    dialogBg, dialogHeader
+                    dialogBg, dialogHeader,
+                    dialogBg, dialogBg, scrollThumb, dialogBg
             );
         } catch (RuntimeException e) {
             System.err.println("Failed to build CSS: " + e.getMessage());

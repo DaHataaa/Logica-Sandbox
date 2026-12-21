@@ -260,17 +260,17 @@ public final class LibraryPreviewRenderer {
         for (double x = 20; x < W; x += 20) gc.strokeLine(x, 0, x, H);
         for (double y = 20; y < H; y += 20) gc.strokeLine(0, y, W, y);
 
-        // Спрайты (все PNG пака)
+        // Спрайты (все PNG пака) — крупными плитками, без мелких подписей
         List<String> sprs = sprites == null || sprites.isEmpty()
                 ? java.util.Arrays.asList(ContentInstaller.REQUIRED_SPRITES) : sprites;
-        int perRow = 10;
+        int perRow = sprs.size() <= 10 ? Math.max(1, sprs.size()) : (sprs.size() + 1) / 2;
         int rows = Math.max(1, (sprs.size() + perRow - 1) / perRow);
-        double gap = 6;
-        double tile = Math.min(44, (W - 40 - (perRow - 1) * gap) / perRow);
-        double rowH = tile + 16;
-        double totalH = rows * rowH;
-        double paletteH = 44;
-        double top = Math.max(8, (H - paletteH - totalH) / 2.0);
+        double gap = 10;
+        double tile = Math.min(58, (W - 70 - (perRow - 1) * gap) / perRow);
+        double rowStep = tile + gap;
+        double totalH = rows * tile + (rows - 1) * gap;
+        double paletteH = 46;
+        double top = Math.max(10, (H - paletteH - totalH) / 2.0);
         gc.setImageSmoothing(false);
         for (int i = 0; i < sprs.size(); i++) {
             int r = i / perRow, c = i % perRow;
@@ -278,53 +278,46 @@ public final class LibraryPreviewRenderer {
             double rowW = inRow * tile + (inRow - 1) * gap;
             double startX = (W - rowW) / 2.0;
             double x = startX + c * (tile + gap);
-            double y = top + r * rowH;
+            double y = top + r * rowStep;
             String spr = sprs.get(i);
             gc.setFill(Color.color(bg.getRed(), bg.getGreen(), bg.getBlue(), 0.55));
-            gc.fillRoundRect(x, y, tile, tile, 7, 7);
+            gc.fillRoundRect(x, y, tile, tile, 9, 9);
             gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.40));
-            gc.setLineWidth(1.1);
-            gc.strokeRoundRect(x + 0.55, y + 0.55, tile - 1.1, tile - 1.1, 7, 7);
+            gc.setLineWidth(1.2);
+            gc.strokeRoundRect(x + 0.6, y + 0.6, tile - 1.2, tile - 1.2, 9, 9);
             Path sp = dir.resolve(spr + ".png");
             if (Files.isRegularFile(sp)) {
                 Color tint = parseColor(colors.get(spr), Color.BLACK);
                 WritableImage img = tintedSprite(sp, tint);
-                if (img != null) gc.drawImage(img, x + 5, y + 5, tile - 10, tile - 10);
+                if (img != null) {
+                    double inset = Math.max(6, tile * 0.16);
+                    gc.drawImage(img, x + inset, y + inset, tile - inset * 2, tile - inset * 2);
+                }
             }
-            gc.setFont(Font.font("Monospaced", FontWeight.BOLD, 8));
-            gc.setFill(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.86));
-            gc.setTextAlign(TextAlignment.CENTER);
-            gc.setTextBaseline(VPos.TOP);
-            gc.fillText(spr.toUpperCase(Locale.ROOT), x + tile / 2.0, y + tile + 3);
         }
 
-        // Палитра (все цвета из colors.json, кроме author)
-        List<Map.Entry<String, String>> pal = new ArrayList<>();
+        // Палитра (все цвета из colors.json, кроме author) — цветные полосы без подписей
+        List<Color> pal = new ArrayList<>();
         for (Map.Entry<String, String> en : colors.entrySet()) {
             if ("author".equals(en.getKey())) continue;
-            if (parseColorOrNull(en.getValue()) != null) pal.add(en);
+            Color c = parseColorOrNull(en.getValue());
+            if (c != null) pal.add(c);
         }
         if (!pal.isEmpty()) {
-            int maxSw = 8;
-            int n = Math.min(pal.size(), maxSw);
-            double sw = Math.min(60, (W - 48 - (n - 1) * 8) / (double) n);
-            double sh = 18;
-            double totalW = n * sw + (n - 1) * 8;
+            int n = Math.min(pal.size(), 20);
+            double pgap = 6;
+            double sw = Math.min(70, (W - 70 - (n - 1) * pgap) / (double) n);
+            double sh = 16;
+            double totalW = n * sw + (n - 1) * pgap;
             double cx0 = (W - totalW) / 2.0;
-            double cy = H - 40;
+            double cy = H - 34;
             for (int i = 0; i < n; i++) {
-                double x = cx0 + i * (sw + 8);
-                Color v = parseColor(pal.get(i).getValue(), grid);
-                gc.setFill(v);
+                double x = cx0 + i * (sw + pgap);
+                gc.setFill(pal.get(i));
                 gc.fillRoundRect(x, cy, sw, sh, 5, 5);
                 gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.5));
                 gc.setLineWidth(1.1);
                 gc.strokeRoundRect(x + 0.55, cy + 0.55, sw - 1.1, sh - 1.1, 5, 5);
-                gc.setFont(Font.font("Monospaced", FontWeight.BOLD, 7));
-                gc.setFill(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.72));
-                gc.setTextAlign(TextAlignment.CENTER);
-                gc.setTextBaseline(VPos.TOP);
-                gc.fillText(pal.get(i).getKey().toUpperCase(Locale.ROOT), x + sw / 2.0, cy + sh + 3);
             }
         }
     }

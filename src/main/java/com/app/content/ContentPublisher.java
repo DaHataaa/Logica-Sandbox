@@ -219,11 +219,11 @@ public final class ContentPublisher {
         if (e == null) return "";
         switch (e.kind) {
             case MAP:
-                return (e.item != null ? e.item.file : "maps/" + pyQuote(e.localFile)) + " + meta + preview";
+                return (e.item != null ? e.item.file : "maps/" + pyQuote(e.localFile)) + " + .meta.json + preview";
             case CIRCUIT:
                 return (e.circuit != null && e.circuit.name != null && !e.circuit.name.trim().isEmpty()
                         ? "circuits/" + pyQuote(sanitizeFilename(e.circuit.name.trim()) + ".logiccircuit")
-                        : "circuits/" + pyQuote(e.localFile)) + " + meta + preview";
+                        : "circuits/" + pyQuote(e.localFile)) + " + .meta.json + preview";
             default:
                 int n = 0;
                 if (e.localPath != null && Files.isDirectory(e.localPath)) {
@@ -232,7 +232,7 @@ public final class ContentPublisher {
                     } catch (Exception ignored) {
                     }
                 }
-                return (e.item != null ? e.item.dir : "texturepacks/" + pyQuote(e.localFile)) + "/ (" + n + " files) + meta + preview";
+                return (e.item != null ? e.item.dir : "texturepacks/" + pyQuote(e.localFile)) + "/ (" + n + " files) + .meta.json + preview";
         }
     }
 
