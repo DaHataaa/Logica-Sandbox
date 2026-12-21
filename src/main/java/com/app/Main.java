@@ -75,6 +75,7 @@ public class Main extends Application {
             }
         });
         primaryStage.show();
+        com.app.update.UpdateService.get().startAutoCheck();
     }
 
     public static void main(String[] args) {

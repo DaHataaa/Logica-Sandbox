@@ -27,6 +27,7 @@
 - **Нативное ядро** — C++/JNI-симуляция с реальным realtime-тиком и Java-fallback
 - **Комфортный редактор** — выделение, буфер обмена, Undo/Redo, повороты, отражения
 - **Кастомизация** — текстурпаки, цвета и звуки в `data/`
+- **Обновления** — тихая проверка новых релизов на GitHub и установка по кнопке с сохранением карт и схем
 
 ---
 
@@ -35,7 +36,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.1.3.zip`.
+2. Распакуй `Logica-Sandbox-2.1.4.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В архиве — приложение и две карты: **`QUICK GUIDE`** (короткий интерактивный гайд) и
@@ -55,7 +56,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.1.3.jar
+# → target/Logica-Sandbox-2.1.4.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -327,7 +328,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.1.3.jar
+# → target/Logica-Sandbox-2.1.4.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -370,14 +371,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.1.3.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.1.4.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.1.3 `
+  --app-version 2.1.4 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.1.3.jar `
+  --main-jar Logica-Sandbox-2.1.4.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

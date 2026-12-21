@@ -1,11 +1,15 @@
 package com.app.states;
 
+import com.app.AppVersion;
 import com.app.Config;
 import com.app.audio.AudioManager;
 import com.app.graphics.ColorConfig;
 import com.app.graphics.MenuBackgroundRenderer;
 import com.app.graphics.SpriteManager;
 import com.app.ui.UiKit;
+import com.app.ui.UpdateDialog;
+import com.app.update.UpdateInfo;
+import com.app.update.UpdateService;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -45,6 +49,11 @@ public class SettingsState implements State {
     private Canvas backgroundCanvas;
 
     private final Config config;
+
+    private Label updateStatusLabel;
+    private Button updateCheckBtn;
+    private Button updateViewBtn;
+    private final Runnable updateListener = this::refreshUpdateUi;
 
     private static final int FIELD_WIDTH = 124;
     private static final int GROUP_WIDTH = 700;
@@ -106,8 +115,10 @@ public class SettingsState implements State {
                 buildGameplayGroup(),
                 buildVideoGroup(),
                 buildAudioGroup(),
-                buildAdvancedGroup()
+                buildAdvancedGroup(),
+                buildUpdatesGroup()
         );
+        refreshUpdateUi();
     }
 
     private void drawBackground() {
@@ -202,6 +213,75 @@ public class SettingsState implements State {
                         }, String::valueOf)
         );
         return group("ADVANCED", rows);
+    }
+
+    private VBox buildUpdatesGroup() {
+        HBox autoRow = boolRow("Check for updates on launch",
+                "Quietly checks GitHub releases when the app starts",
+                config.isAutoCheckUpdates(), false, config::setAutoCheckUpdates);
+
+        Label title = UiKit.label("Application version", Color.web(colors.getGrid()), 15, true);
+        updateStatusLabel = UiKit.label("", Color.web(colors.getGrid(), 0.6), 12, false);
+        updateStatusLabel.setWrapText(true);
+        VBox texts = new VBox(3, title, updateStatusLabel);
+        HBox.setHgrow(texts, Priority.ALWAYS);
+        texts.setMaxWidth(Double.MAX_VALUE);
+
+        Label version = UiKit.label(AppVersion.current(), Color.web(colors.getGrid()), 14, true);
+        updateViewBtn = UiKit.smallButton("VIEW UPDATE", colors, UiKit.ButtonKind.PRIMARY);
+        updateViewBtn.setVisible(false);
+        updateViewBtn.setManaged(false);
+        updateViewBtn.setOnAction(e -> {
+            UpdateInfo info = UpdateService.get().visibleUpdate();
+            if (info == null) return;
+            javafx.stage.Window owner = root.getScene() == null ? null : root.getScene().getWindow();
+            UpdateDialog.show(owner, info);
+        });
+        updateCheckBtn = UiKit.smallButton("CHECK NOW", colors, UiKit.ButtonKind.SECONDARY);
+        updateCheckBtn.setOnAction(e -> {
+            UpdateService.get().checkNow(res -> refreshUpdateUi());
+            refreshUpdateUi();
+        });
+
+        HBox control = new HBox(8, version, updateViewBtn, updateCheckBtn);
+        control.setAlignment(Pos.CENTER_RIGHT);
+        HBox versionRow = new HBox(12, texts, control);
+        versionRow.setAlignment(Pos.CENTER_LEFT);
+        versionRow.setPadding(new Insets(11, 16, 11, 16));
+
+        VBox rows = new VBox(0, autoRow, separator(), versionRow);
+        return group("UPDATES", rows);
+    }
+
+    private void refreshUpdateUi() {
+        if (updateStatusLabel == null) return;
+        UpdateService svc = UpdateService.get();
+        UpdateService.State st = svc.getState();
+        UpdateInfo info = svc.visibleUpdate();
+        boolean checking = st == UpdateService.State.CHECKING;
+        if (updateCheckBtn != null) updateCheckBtn.setDisable(checking);
+        if (info != null) {
+            updateStatusLabel.setText("Update " + info.version + " is available (you have " + AppVersion.current() + ").");
+            updateStatusLabel.setTextFill(Color.web(colors.getGrid(), 0.72));
+            updateViewBtn.setVisible(true);
+            updateViewBtn.setManaged(true);
+        } else {
+            updateViewBtn.setVisible(false);
+            updateViewBtn.setManaged(false);
+            if (checking) {
+                updateStatusLabel.setText("Checking for updates...");
+                updateStatusLabel.setTextFill(Color.web(colors.getGrid(), 0.6));
+            } else if (st == UpdateService.State.UP_TO_DATE) {
+                updateStatusLabel.setText("You have the latest version.");
+                updateStatusLabel.setTextFill(Color.web(colors.getGrid(), 0.6));
+            } else if (st == UpdateService.State.FAILED) {
+                updateStatusLabel.setText("Could not check for updates. Check your internet connection.");
+                updateStatusLabel.setTextFill(Color.web(colors.getPower()));
+            } else {
+                updateStatusLabel.setText("Updates are checked on launch.");
+                updateStatusLabel.setTextFill(Color.web(colors.getGrid(), 0.6));
+            }
+        }
     }
 
     private VBox group(String titleText, VBox rowsContainer) {
@@ -632,11 +712,14 @@ public class SettingsState implements State {
         System.out.println("Entering SettingsState");
         nextState = this;
         drawBackground();
+        UpdateService.get().addListener(updateListener);
+        refreshUpdateUi();
     }
 
     @Override
     public void exit() {
         System.out.println("Exiting SettingsState");
+        UpdateService.get().removeListener(updateListener);
         config.save();
         AudioManager.getInstance().refreshVolumes();
     }

@@ -7,6 +7,10 @@ import com.app.graphics.SpriteManager;
 import com.app.graphics.ColorConfig;
 import com.app.ui.ContextMenuPopup;
 import com.app.ui.HelpDialog;
+import com.app.ui.UiKit;
+import com.app.ui.UpdateDialog;
+import com.app.update.UpdateInfo;
+import com.app.update.UpdateService;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Alert;
@@ -16,6 +20,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputDialog;
+import javafx.scene.control.Tooltip;
 import javafx.scene.input.*;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
@@ -25,6 +30,7 @@ import javafx.scene.text.FontWeight;
 import javafx.scene.text.Text;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
+import javafx.stage.Window;
 
 import java.util.Collections;
 import java.util.List;
@@ -44,6 +50,8 @@ public class MenuState implements State {
     private String backgroundColor;
 
     private boolean contextMenuOpen = false;
+    private Button updateBtn;
+    private final Runnable updateListener = this::refreshUpdateButton;
 
     public MenuState() {
         this.colors = SpriteManager.getInstance().getColors();
@@ -100,8 +108,25 @@ public class MenuState implements State {
                 title, mapsText, scrollPane, bottomButtons
         );
 
+        // Скромная кнопка обновления в правом нижнем углу — появляется только если есть новая версия.
+        updateBtn = UiKit.smallButton("", colors, UiKit.ButtonKind.SECONDARY);
+        updateBtn.setTooltip(new Tooltip("Update available - click for details"));
+        updateBtn.setVisible(false);
+        updateBtn.setManaged(false);
+        updateBtn.setOnAction(e -> {
+            UpdateInfo info = UpdateService.get().visibleUpdate();
+            if (info == null) {
+                refreshUpdateButton();
+                return;
+            }
+            Window owner = root.getScene() == null ? null : root.getScene().getWindow();
+            UpdateDialog.show(owner, info);
+        });
+
         Canvas bgCanvas = new Canvas();
-        StackPane stack = new StackPane(bgCanvas, centerPanel);
+        StackPane stack = new StackPane(bgCanvas, centerPanel, updateBtn);
+        StackPane.setAlignment(updateBtn, Pos.BOTTOM_RIGHT);
+        StackPane.setMargin(updateBtn, new Insets(0, 18, 14, 0));
         bgCanvas.widthProperty().bind(stack.widthProperty());
         bgCanvas.heightProperty().bind(stack.heightProperty());
         bgCanvas.widthProperty().addListener(o -> MenuBackgroundRenderer.draw(bgCanvas, colors));
@@ -109,6 +134,20 @@ public class MenuState implements State {
         root.setCenter(stack);
 
         refreshMapsList();
+        refreshUpdateButton();
+    }
+
+    private void refreshUpdateButton() {
+        if (updateBtn == null) return;
+        UpdateInfo info = UpdateService.get().visibleUpdate();
+        if (info != null) {
+            updateBtn.setText("UPDATE " + info.version);
+            updateBtn.setVisible(true);
+            updateBtn.setManaged(true);
+        } else {
+            updateBtn.setVisible(false);
+            updateBtn.setManaged(false);
+        }
     }
 
     private void refreshMapsList() {
@@ -385,11 +424,14 @@ public class MenuState implements State {
         System.out.println("Entering MenuState");
         nextState = this;
         refreshMapsList();
+        UpdateService.get().addListener(updateListener);
+        refreshUpdateButton();
     }
 
     @Override
     public void exit() {
         System.out.println("Exiting MenuState");
+        UpdateService.get().removeListener(updateListener);
     }
 
     @Override

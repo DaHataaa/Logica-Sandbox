@@ -83,6 +83,9 @@ public class Config {
     @SerializedName("circuit_preview_min_px")
     private int circuitPreviewMinPx = 384;
 
+    @SerializedName("auto_check_updates")
+    private boolean autoCheckUpdates = true;
+
 
     private Config() {}
 
@@ -181,6 +184,7 @@ public class Config {
                     this.debugAvgWindow   = (loaded.debugAvgWindow   < 1) ? 100 : loaded.debugAvgWindow;
 
                     this.circuitPreviewMinPx = (loaded.circuitPreviewMinPx < 64) ? 384 : loaded.circuitPreviewMinPx;
+                    this.autoCheckUpdates = loaded.autoCheckUpdates;
                 }
             } catch (IOException e) {
                 System.err.println("Failed to load config, using defaults: " + e.getMessage());
@@ -226,6 +230,9 @@ public class Config {
     public int getDebugAvgWindow() { return debugAvgWindow; }
 
     public int getCircuitPreviewMinPx() { return circuitPreviewMinPx; }
+
+    public boolean isAutoCheckUpdates() { return autoCheckUpdates; }
+    public void setAutoCheckUpdates(boolean v) { this.autoCheckUpdates = v; }
 
     public void setCircuitPreviewMinPx(int v) {
         if (v < 64) v = 64;
