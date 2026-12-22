@@ -1686,6 +1686,7 @@ public class HubState implements State {
         body.getChildren().addAll(top, title, desc, stats, footer);
         card.getChildren().addAll(band, body);
         card.getProperties().put("localOrigin", isLocalOrigin(e));
+        card.getProperties().put("accent", accent);
         applyCardStyle(card, isSel, false);
 
         card.setOnMouseEntered(ev -> applyCardStyle(card, e.key.equals(selectedKey), true));
@@ -1785,23 +1786,30 @@ public class HubState implements State {
         }
     }
 
+    /**
+     * Фон карточки всегда слегка тонирован цветом её типа (map — bridge, circuit — signal,
+     * script — not, pack — power), чтобы типы легко различались визуально.
+     * Выделение меняет только толщину и цвет обводки, не подменяя фон цветом селекта.
+     */
     private void applyCardStyle(VBox card, boolean sel, boolean hover) {
         boolean localOrigin = Boolean.TRUE.equals(card.getProperties().get("localOrigin"));
+        Object accProp = card.getProperties().get("accent");
+        Color accent = accProp instanceof Color ? (Color) accProp : signal;
         String border;
         String width;
         String fill;
         if (sel) {
             border = UiKit.toHex(signal);
-            width = "2";
-            fill = UiKit.toHex(soft(signal, 0.94));
+            width = "2.5";
+            fill = UiKit.toHex(soft(accent, 0.92));
         } else if (hover) {
             border = localOrigin ? UiKit.toHex(bridge) : UiKit.rgba(peg, 0.85);
-            width = "1.5";
-            fill = UiKit.toHex(soft(signal, 0.965));
+            width = "1.8";
+            fill = UiKit.toHex(soft(accent, 0.90));
         } else {
-            border = localOrigin ? UiKit.rgba(bridge, 0.68) : UiKit.rgba(peg, 0.68);
-            width = "1.5";
-            fill = UiKit.toHex(bg);
+            border = localOrigin ? UiKit.rgba(bridge, 0.58) : UiKit.rgba(peg, 0.58);
+            width = "1.4";
+            fill = UiKit.toHex(soft(accent, 0.92));
         }
         card.setStyle("-fx-background-color: " + fill + ";"
                 + "-fx-border-color: " + border + "; -fx-border-width: " + width + ";"
@@ -1809,8 +1817,10 @@ public class HubState implements State {
     }
 
     private void applyCardPressedStyle(VBox card) {
-        card.setStyle("-fx-background-color: " + UiKit.toHex(soft(signal, 0.92)) + ";"
-                + "-fx-border-color: " + UiKit.toHex(signal) + "; -fx-border-width: 2;"
+        Object accProp = card.getProperties().get("accent");
+        Color accent = accProp instanceof Color ? (Color) accProp : signal;
+        card.setStyle("-fx-background-color: " + UiKit.toHex(soft(accent, 0.86)) + ";"
+                + "-fx-border-color: " + UiKit.toHex(signal) + "; -fx-border-width: 2.5;"
                 + "-fx-border-radius: 9; -fx-background-radius: 9; -fx-cursor: hand;");
     }
 
