@@ -264,6 +264,8 @@ public class HubState implements State {
     private final Map<Area, Label> areaCounts = new EnumMap<>(Area.class);
     private final Map<KindFilter, Button> chipButtons = new EnumMap<>(KindFilter.class);
     private final Map<OriginFilter, Button> originChipButtons = new EnumMap<>(OriginFilter.class);
+    /** Подобранные под активную палитру цвета типов (см. computeTypeAccents). */
+    private final Map<ContentItem.Kind, Color> typeAccents = new EnumMap<>(ContentItem.Kind.class);
     private HBox originRow;
     private HBox originChipsBox;
     private Label originCaption;
@@ -341,6 +343,7 @@ public class HubState implements State {
         power = Color.web(colors.getPower());
         peg = Color.web(colors.getPeg());
         bridge = Color.web(colors.getBridge());
+        typeAccents.clear();
     }
 
     private Color soft(Color tint, double amount) {
@@ -1861,12 +1864,94 @@ public class HubState implements State {
     }
 
     private Color accentFor(ContentItem.Kind kind) {
-        switch (kind) {
-            case MAP: return bridge;
-            case CIRCUIT: return signal;
-            case SCRIPT: return Color.web(colors.getNot());
-            default: return power;
+        if (typeAccents.isEmpty()) computeTypeAccents();
+        Color c = typeAccents.get(kind);
+        return c != null ? c : power;
+    }
+
+    /**
+     * Цвета типов берутся из палитры блоков активной темы, но подбираются так, чтобы у каждого
+     * типа был заметный и отличный от остальных оттенок. Основной кандидат (MAP — bridge,
+     * CIRCUIT — signal_on, SCRIPT — not, TEXTURE PACK — power) принимается, только если он
+     * виден на фоне и не сливается с уже выбранными типами; иначе берётся следующий цвет
+     * палитры. Например, в Classic not (#BB22FF) почти совпадает с bridge (#5522FF), поэтому
+     * SCRIPT получает зелёный peg, а не второй фиолетовый.
+     */
+    private void computeTypeAccents() {
+        typeAccents.clear();
+        // Пул цветов палитры блоков: bridge, signal_on, peg, power, not, getter, text, arrow.
+        Color[] pool = {
+                bridge, signal, peg, power,
+                parseColor(colors.getNot(), signal),
+                parseColor(colors.getGetter(), grid),
+                parseColor(colors.getText(), grid),
+                parseColor(colors.getArrow(), grid)
+        };
+        // Порядок предпочтений для MAP, CIRCUIT, SCRIPT, TEXTUREPACK.
+        int[][] prefs = {
+                {0, 1, 2, 4, 3, 5, 6, 7},
+                {1, 3, 2, 4, 0, 5, 6, 7},
+                {4, 5, 2, 1, 3, 0, 6, 7},
+                {3, 4, 2, 0, 1, 5, 6, 7}
+        };
+        ContentItem.Kind[] kinds = {
+                ContentItem.Kind.MAP, ContentItem.Kind.CIRCUIT,
+                ContentItem.Kind.SCRIPT, ContentItem.Kind.TEXTUREPACK
+        };
+        double[] bgLab = labOf(bg);
+        double[] gridLab = labOf(grid);
+        List<Color> chosen = new ArrayList<>();
+        for (int i = 0; i < kinds.length; i++) {
+            Color best = null;
+            Color fallback = null;
+            double fallbackScore = -1;
+            for (int idx : prefs[i]) {
+                Color c = pool[idx];
+                if (c == null) continue;
+                double[] lab = labOf(c);
+                boolean visible = deltaE(lab, bgLab) >= 28 && deltaE(lab, gridLab) >= 22;
+                if (!visible) continue;
+                double minDist = 200;
+                for (Color d : chosen) minDist = Math.min(minDist, deltaE(lab, labOf(d)));
+                if (minDist >= 45) {
+                    best = c;
+                    break;
+                }
+                if (minDist > fallbackScore) {
+                    fallback = c;
+                    fallbackScore = minDist;
+                }
+            }
+            Color pick = best != null ? best : (fallback != null ? fallback : pool[prefs[i][0]]);
+            typeAccents.put(kinds[i], pick);
+            chosen.add(pick);
         }
+    }
+
+    private static double lin(double v) {
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }
+
+    private static double labF(double t) {
+        return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16.0 / 116.0;
+    }
+
+    private static double[] labOf(Color c) {
+        double r = lin(c.getRed()), g = lin(c.getGreen()), b = lin(c.getBlue());
+        double x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+        double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        double z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+        double fx = labF(x), fy = labF(y), fz = labF(z);
+        return new double[]{116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)};
+    }
+
+    private static double deltaE(double[] a, double[] b) {
+        double dl = a[0] - b[0], da = a[1] - b[1], db = a[2] - b[2];
+        return Math.sqrt(dl * dl + da * da + db * db);
+    }
+
+    private static double deltaE(Color a, Color b) {
+        return deltaE(labOf(a), labOf(b));
     }
 
     private Label pill(String text, Color fill) {

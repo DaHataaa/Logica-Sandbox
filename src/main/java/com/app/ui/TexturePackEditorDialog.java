@@ -106,6 +106,7 @@ public final class TexturePackEditorDialog {
         Button saveBtn;
         ColorPicker activePicker;
         TextField hexField;
+        Label colorHint;
 
         Editor(Stage owner, String packName, Path packDir) {
             this.packName = packName;
@@ -319,7 +320,9 @@ public final class TexturePackEditorDialog {
             hexField.setTooltip(new Tooltip("Exact color: #RRGGBB"));
             HBox colorRow = new HBox(8, activePicker, hexField);
             colorRow.setAlignment(Pos.CENTER_LEFT);
-            Label colorHint = UiKit.label("Color is applied to sprite pixels instantly", Color.web(theme.getGrid(), 0.58), 10.5, false);
+            colorHint = UiKit.label("Color is applied to sprite pixels instantly", Color.web(theme.getGrid(), 0.58), 10.5, false);
+            colorHint.setWrapText(true);
+            colorHint.setMaxWidth(240);
             colorCard.getChildren().addAll(colorCap, colorRow, colorHint);
 
             activePicker.setOnAction(e -> {
@@ -452,6 +455,7 @@ public final class TexturePackEditorDialog {
             selectedSprite = name;
             applySpriteRowStyles();
             syncSelectedColorUi();
+            refreshColorHint();
             redrawCanvas();
             if (selectedLabel != null) selectedLabel.setText(displayName(name));
         }
@@ -579,6 +583,46 @@ public final class TexturePackEditorDialog {
             } finally {
                 syncing = false;
             }
+            refreshPaletteTooltips();
+            refreshColorHint();
+        }
+
+        /**
+         * Если тем же цветом окрашены другие спрайты, подсказка в строке палитры перечисляет их:
+         * в паках вроде Classic и gost несколько блоков нередко делят один оттенок.
+         */
+        private void refreshPaletteTooltips() {
+            for (String key : TexturePackIO.PALETTE_KEYS) {
+                ColorPicker cp = palettePickers.get(key);
+                if (cp == null) continue;
+                List<String> users = spritesUsing(key);
+                String tip = "Palette: " + key + (users.isEmpty() ? "" : " - sprites: " + String.join(", ", users));
+                cp.setTooltip(new Tooltip(tip));
+            }
+        }
+
+        /** Имена других спрайтов, которые сейчас окрашены в тот же цвет, что и key. */
+        private List<String> spritesUsing(String key) {
+            List<String> out = new ArrayList<>();
+            String hex = TexturePackIO.normalizeHex(palette.get(key), null);
+            if (hex == null) return out;
+            for (String s : spriteNames) {
+                if (hex.equalsIgnoreCase(TexturePackIO.normalizeHex(palette.get(s), null))) out.add(displayName(s));
+            }
+            return out;
+        }
+
+        private void refreshColorHint() {
+            if (colorHint == null) return;
+            List<String> shared = new ArrayList<>();
+            String hex = selectedColorHex();
+            for (String s : spriteNames) {
+                if (s.equals(selectedSprite)) continue;
+                if (hex.equalsIgnoreCase(TexturePackIO.normalizeHex(palette.get(s), null))) shared.add(displayName(s));
+            }
+            colorHint.setText(shared.isEmpty()
+                    ? "Color is applied to sprite pixels instantly"
+                    : "Same color as " + String.join(", ", shared));
         }
 
         private void syncSelectedColorUi() {
@@ -630,6 +674,9 @@ public final class TexturePackEditorDialog {
                 drawPreview();
                 redrawThumbs();
             }
+            refreshPaletteTooltips();
+            refreshColorHint();
+            if (colorHint != null) colorHint.requestLayout();
         }
 
         private void markDirty() {

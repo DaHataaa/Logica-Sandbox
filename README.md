@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.8.5.zip`.
+2. Распакуй `Logica-Sandbox-2.8.6.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и базовые
@@ -62,7 +62,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.5.jar
+# → target/Logica-Sandbox-2.8.6.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -366,12 +366,18 @@ Logica-Sandbox/
   локальные, подписанные или с обновлением). В шапке остаётся общее число раздела, а при активных
   фильтрах добавляется `showing N` — сколько карточек показано сейчас. Если `UPDATES` выбран, он
   временно заменяет фильтр происхождения; клик по `ALL / LOCAL ONLY / SUBSCRIBED` возвращает его.
-- **Происхождение LOCAL / ONLINE.** Независимый локальный файл (не связанный с каталогом) — синяя
-  лента `LOCAL` и синяя рамка карточки; элемент каталога (доступный онлайн или подписанный) — зелёная
-  лента `ONLINE` и зелёная рамка. В сайдбаре памятка `MARKS` (`LOCAL` — only on this PC,
-  `ONLINE` — catalog & updates), а в деталях — одна короткая строка-пояснение: «Local file on this
-  PC — independent of the catalog», «Subscribed to catalog v1 — local copy is up to date»,
-  «Subscribed — catalog v2 is newer than your local copy» и т. п.
+- **Метки и цвета.** Цвет есть только у типа контента, и он берётся из палитры блоков активной
+  темы: `MAP` — `bridge`, `CIRCUIT` — `signal_on`, `SCRIPT` — `not`, `TEXTURE PACK` — `power`.
+  Если в теме два кандидата сливаются (например, в `Classic` `not` почти совпадает с `bridge`),
+  для типа берётся следующий отличимый цвет палитры — так все четыре метки остаются разными.
+  Этим же цветом слегка тонирован фон карточки (при наведении и нажатии чуть сильнее), а
+  выбранная карточка отличается только толстой нейтральной рамкой. Происхождение нейтрально:
+  `LOCAL` — тёмная сплошная лента, `ONLINE` — светлая с контуром. Статусы — контурные плашки с
+  символом: `↑ UPDATE AVAILABLE` и `SUBSCRIBED · MODIFIED` нейтральные, `● SUBSCRIBED` — зелёный
+  контур. В сайдбаре памятка (`LOCAL` — only on this PC, `ONLINE` — catalog & updates), а в
+  деталях — одна короткая строка-пояснение: «Local file on this PC — independent of the
+  catalog», «Subscribed to catalog v1 — local copy is up to date», «Subscribed — catalog v2 is
+  newer than your local copy» и т. п.
 - **Фильтр в My library.** Под чипами типов появляется строка `ORIGIN`: `ALL` — все локальные
   файлы (по умолчанию), `LOCAL ONLY` — только независимые файлы, `SUBSCRIBED` — только
   подписанные копии каталога. Рядом (и в Online) — переключатель `UPDATES`, если среди
@@ -514,7 +520,9 @@ Logica-Sandbox/
   `CLEAR`, левая кнопка мыши рисует, правая стирает) и живое превью всех блоков на сетке в цветах
   пака (только блоки, без палитры рядом), справа — выбор цвета выбранного спрайта (`ColorPicker` и
   hex-поле) и палитра всего пака. `SAVE PACK` записывает `PNG` и `colors.json` в
-  `data/texturepacks/<Имя>`; превью карточки и активная тема обновляются сразу. Изменения
+  `data/texturepacks/<Имя>`; превью карточки и активная тема обновляются сразу. Если тем же цветом
+  окрашены другие спрайты (например, `not`/`or`/`and`/`xor` в `gost`), редактор пишет под цветом
+  `Same color as ...` и перечисляет их в подсказке строки палитры. Изменения
   подписанного пака помечаются `SUBSCRIBED · MODIFIED` (вернуть версию из каталога можно через
   `RESET TO REPOSITORY`). Для встроенного
   `Classic` кнопка `EDIT AS COPY...` создаёт редактируемую локальную копию `Classic Copy`.
@@ -559,7 +567,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.5.jar
+# → target/Logica-Sandbox-2.8.6.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -602,14 +610,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.8.5.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.8.6.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.8.5 `
+  --app-version 2.8.6 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.8.5.jar `
+  --main-jar Logica-Sandbox-2.8.6.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `
