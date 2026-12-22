@@ -631,8 +631,8 @@ public class HubState implements State {
         side.getChildren().add(newMapBtn);
 
         VBox legend = new VBox(6);
-        legend.getChildren().add(originLegendRow("LOCAL", bridge, "only on this PC"));
-        legend.getChildren().add(originLegendRow("ONLINE", peg, "catalog & updates"));
+        legend.getChildren().add(originLegendRow("LOCAL", true, "only on this PC"));
+        legend.getChildren().add(originLegendRow("ONLINE", false, "catalog & updates"));
         legend.setPadding(new Insets(12, 0, 10, 4));
         side.getChildren().add(legend);
 
@@ -715,10 +715,14 @@ public class HubState implements State {
         return UiKit.contrastOn(fill);
     }
 
-    private HBox originLegendRow(String text, Color fill, String caption) {
+    private HBox originLegendRow(String text, boolean filled, String caption) {
+        Color fill = filled ? grid : bg;
+        Color fg = filled ? contrastOn(grid) : UiKit.readableOn(bg, grid, 4.5);
         Label pill = new Label(text);
-        pill.setStyle(UiKit.fontCss(9.5, true) + "-fx-text-fill: " + UiKit.toHex(contrastOn(fill)) + ";"
+        pill.setStyle(UiKit.fontCss(9.5, true) + "-fx-text-fill: " + UiKit.toHex(fg) + ";"
                 + "-fx-background-color: " + UiKit.toHex(fill) + ";"
+                + (filled ? "" : "-fx-border-color: " + UiKit.rgba(grid, 0.75) + ";"
+                        + " -fx-border-width: 1; -fx-border-radius: 4;")
                 + "-fx-background-radius: 4; -fx-padding: 2 6 2 6;");
         Label cap = UiKit.label(caption, Color.web(colors.getGrid(), 0.72), 11.5, false);
         HBox row = new HBox(7, pill, cap);
@@ -814,10 +818,10 @@ public class HubState implements State {
                 setNotice("", false);
                 onFilterChanged();
             });
-            chip.setOnMouseEntered(e -> { if (kindFilter != k) applyChipStyle(chip, false, true); });
-            chip.setOnMouseExited(e -> { if (kindFilter != k) applyChipStyle(chip, false, false); });
+            chip.setOnMouseEntered(e -> { if (kindFilter != k) applyChipStyle(chip, false, true, chipAccent(k)); });
+            chip.setOnMouseExited(e -> { if (kindFilter != k) applyChipStyle(chip, false, false, chipAccent(k)); });
             chip.setOnMousePressed(e -> { if (kindFilter != k) applyPressedChipStyle(chip, 12, "6 14 6 14", "15, 15", 30); });
-            chip.setOnMouseReleased(e -> { if (kindFilter != k) applyChipStyle(chip, false, chip.isHover()); });
+            chip.setOnMouseReleased(e -> { if (kindFilter != k) applyChipStyle(chip, false, chip.isHover(), chipAccent(k)); });
             chipButtons.put(k, chip);
             chips.getChildren().add(chip);
         }
@@ -933,10 +937,25 @@ public class HubState implements State {
         return bar;
     }
 
-    private void applyChipStyle(Button b, boolean active, boolean hover) {
-        String bgCol = active ? UiKit.toHex(bridge) : (hover ? UiKit.toHex(soft(grid, 0.88)) : "transparent");
-        String fgCol = active ? UiKit.toHex(contrastOn(bridge)) : UiKit.toHex(grid);
-        String border = active ? UiKit.toHex(bridge) : UiKit.rgba(grid, 0.36);
+    /**
+     * Цвет активного фильтра типа совпадает с цветом маркера и фона карточек этого типа:
+     * MAPS — bridge, CIRCUITS — signal_on, SCRIPTS — not, PACKS — power; ALL — нейтральный ink.
+     */
+    private Color chipAccent(KindFilter k) {
+        switch (k) {
+            case MAPS: return bridge;
+            case CIRCUITS: return signal;
+            case SCRIPTS: return Color.web(colors.getNot());
+            case PACKS: return power;
+            default: return grid;
+        }
+    }
+
+    private void applyChipStyle(Button b, boolean active, boolean hover, Color accent) {
+        String bgCol = active ? UiKit.toHex(accent)
+                : (hover ? UiKit.toHex(soft(accent, 0.88)) : "transparent");
+        String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(grid);
+        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, hover ? 0.55 : 0.34);
         b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
                 + "-fx-background-radius: 15; -fx-border-radius: 15; -fx-border-width: 1.3;"
@@ -945,12 +964,12 @@ public class HubState implements State {
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
-    /** Чипы происхождения в My library: активный LOCAL подсвечен цветом локальных, FROM CATALOG — цветом каталога. */
+    /** Фильтр происхождения нейтральный: цвет зарезервирован только за типом контента. */
     private void applyOriginChipStyle(Button b, OriginFilter of, boolean active, boolean hover) {
-        Color accent = of == OriginFilter.LOCAL ? bridge : of == OriginFilter.SUBSCRIBED ? peg : bridge;
-        String bgCol = active ? UiKit.toHex(accent) : (hover ? UiKit.toHex(soft(accent, 0.86)) : "transparent");
+        Color accent = grid;
+        String bgCol = active ? UiKit.toHex(accent) : (hover ? UiKit.toHex(soft(accent, 0.88)) : "transparent");
         String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(grid);
-        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, 0.55);
+        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, 0.36);
         b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 11.5px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
                 + "-fx-background-radius: 14; -fx-border-radius: 14; -fx-border-width: 1.3;"
@@ -959,22 +978,22 @@ public class HubState implements State {
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
-    /** Единое состояние нажатия для чипов-фильтров. */
+    /** Нажатие нейтральное, чтобы красный цвет не путался с типом TEXTURE PACK. */
     private void applyPressedChipStyle(Button b, double fontSize, String padding, String radius, double height) {
         b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: " + fontSize + "px; -fx-font-weight: bold;"
-                + "-fx-background-color: " + UiKit.toHex(power) + "; -fx-text-fill: " + UiKit.toHex(contrastOn(power)) + ";"
+                + "-fx-background-color: " + UiKit.toHex(grid) + "; -fx-text-fill: " + UiKit.toHex(contrastOn(grid)) + ";"
                 + "-fx-background-radius: " + radius + "; -fx-border-radius: " + radius + "; -fx-border-width: 1.3;"
-                + "-fx-border-color: " + UiKit.toHex(power) + "; -fx-padding: " + padding + "; -fx-cursor: hand;"
+                + "-fx-border-color: " + UiKit.toHex(grid) + "; -fx-padding: " + padding + "; -fx-cursor: hand;"
                 + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: " + height + ";"
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
-    /** Кнопка-фильтр «UPDATES»: только подписанные элементы с доступным обновлением. */
+    /** Фильтр-переключатель «UPDATES»: нейтральный, чтобы не совпадать по цвету с TEXTURE PACK. */
     private void applyUpdatesChipStyle(boolean active, boolean hover) {
-        Color accent = power;
-        String bgCol = active ? UiKit.toHex(accent) : (hover ? UiKit.toHex(soft(accent, 0.86)) : "transparent");
-        String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(UiKit.readableOn(bg, accent, 4.5));
-        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, 0.55);
+        Color accent = grid;
+        String bgCol = active ? UiKit.toHex(accent) : (hover ? UiKit.toHex(soft(accent, 0.88)) : "transparent");
+        String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(grid);
+        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, 0.38);
         updatesChipButton.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 11.5px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
                 + "-fx-background-radius: 14; -fx-border-radius: 14; -fx-border-width: 1.3;"
@@ -1165,7 +1184,7 @@ public class HubState implements State {
             Button chip = chipButtons.get(k);
             if (chip == null) continue;
             chip.setText(k.label + " " + kindCounts[k.ordinal()]);
-            applyChipStyle(chip, kindFilter == k, false);
+            applyChipStyle(chip, kindFilter == k, false, chipAccent(k));
         }
 
         // Нижний уровень считается внутри выбранного раздела и типа: тип влияет на происхождение/обновления,
@@ -1792,25 +1811,25 @@ public class HubState implements State {
     /**
      * Фон карточки всегда слегка тонирован цветом её типа (map — bridge, circuit — signal,
      * script — not, pack — power), чтобы типы легко различались визуально.
-     * Выделение меняет только толщину и цвет обводки, не подменяя фон цветом селекта.
+     * Выделение добавляет только толстую нейтральную обводку, не подменяя фон и не
+     * используя цвет типа (иначе selection путался бы с CIRCUIT/TEXTURE PACK).
      */
     private void applyCardStyle(VBox card, boolean sel, boolean hover) {
-        boolean localOrigin = Boolean.TRUE.equals(card.getProperties().get("localOrigin"));
         Object accProp = card.getProperties().get("accent");
         Color accent = accProp instanceof Color ? (Color) accProp : signal;
         String border;
         String width;
         String fill;
         if (sel) {
-            border = UiKit.toHex(signal);
-            width = "2.5";
+            border = UiKit.toHex(grid);
+            width = "2.75";
             fill = UiKit.toHex(soft(accent, 0.92));
         } else if (hover) {
-            border = localOrigin ? UiKit.toHex(bridge) : UiKit.rgba(peg, 0.85);
+            border = UiKit.rgba(grid, 0.55);
             width = "1.8";
             fill = UiKit.toHex(soft(accent, 0.90));
         } else {
-            border = localOrigin ? UiKit.rgba(bridge, 0.58) : UiKit.rgba(peg, 0.58);
+            border = UiKit.rgba(grid, 0.24);
             width = "1.4";
             fill = UiKit.toHex(soft(accent, 0.92));
         }
@@ -1823,7 +1842,7 @@ public class HubState implements State {
         Object accProp = card.getProperties().get("accent");
         Color accent = accProp instanceof Color ? (Color) accProp : signal;
         card.setStyle("-fx-background-color: " + UiKit.toHex(soft(accent, 0.86)) + ";"
-                + "-fx-border-color: " + UiKit.toHex(signal) + "; -fx-border-width: 2.5;"
+                + "-fx-border-color: " + UiKit.toHex(grid) + "; -fx-border-width: 2.5;"
                 + "-fx-border-radius: 9; -fx-background-radius: 9; -fx-cursor: hand;");
     }
 
@@ -1850,21 +1869,37 @@ public class HubState implements State {
         return l;
     }
 
-    private Label pillOutline(String text, Color color, double textAlpha, Color fill) {
+    /**
+     * Статусные маркеры — отдельное семейство: контурная плашка с символом, а не сплошная
+     * цветная плашка типа. Поэтому «UPDATE AVAILABLE» (нейтральный ↑) не путается
+     * с красным TEXTURE PACK, а SUBSCRIBED (зелёный контур с ●) — с типом или происхождением.
+     * Текст плашки остаётся прежним, символ добавляется как graphic.
+     */
+    private Label badge(String text, String glyph, Color accent) {
+        Color fill = soft(accent, 0.90);
+        Color textColor = UiKit.readableOn(fill, grid, 4.5);
         Label l = new Label(text);
         l.setStyle(UiKit.fontCss(10.5, true)
-                + "-fx-text-fill: " + UiKit.rgba(color, textAlpha) + ";"
-                + "-fx-background-color: " + (fill == null ? "transparent" : UiKit.toHex(fill)) + ";"
-                + "-fx-border-color: " + UiKit.rgba(color, 0.32) + "; -fx-border-width: 1; -fx-border-radius: 5;"
-                + "-fx-background-radius: 5; -fx-padding: 3 7 3 7;");
+                + "-fx-text-fill: " + UiKit.toHex(textColor) + ";"
+                + "-fx-background-color: " + UiKit.toHex(fill) + ";"
+                + "-fx-border-color: " + UiKit.rgba(accent, 0.78) + ";"
+                + "-fx-border-width: 1.2; -fx-border-radius: 5; -fx-background-radius: 5;"
+                + "-fx-padding: 2 7 2 6;");
+        if (glyph != null && !glyph.isEmpty()) {
+            Label g = new Label(glyph);
+            g.setStyle(UiKit.fontCss(10.5, true)
+                    + "-fx-text-fill: " + UiKit.toHex(UiKit.readableOn(fill, accent, 4.5)) + ";");
+            l.setGraphic(g);
+            l.setGraphicTextGap(4);
+        }
         return l;
     }
 
     private Node statusBadge(LibraryEntry e) {
         switch (e.status) {
-            case UPDATE: return pill("UPDATE AVAILABLE", power);
-            case INSTALLED: return pill("SUBSCRIBED", peg);
-            case INSTALLED_MODIFIED: return pillOutline("SUBSCRIBED \u00B7 MODIFIED", grid, 0.74, soft(grid, 0.93));
+            case UPDATE: return badge("UPDATE AVAILABLE", "\u2191", grid);
+            case INSTALLED: return badge("SUBSCRIBED", "\u25CF", peg);
+            case INSTALLED_MODIFIED: return badge("SUBSCRIBED \u00B7 MODIFIED", "\u25CF", grid);
             default:
                 // Чисто локальный файл и неподписанный онлайн-элемент различаются плашкой на превью.
                 return null;
@@ -2003,17 +2038,22 @@ public class HubState implements State {
         return c;
     }
 
-    /** Угловая плашка на превью: LOCAL (синяя, файл только на ПК) или ONLINE (зелёная, элемент каталога). */
+    /** Угловая плашка на превью: LOCAL — тёмная заливка, ONLINE — светлая с контуром (цвет не занят типом). */
     private void drawOriginRibbon(GraphicsContext gc, double w, double h, boolean localOrigin) {
         String text = localOrigin ? "LOCAL" : "ONLINE";
-        Color fill = localOrigin ? bridge : peg;
-        Color fg = contrastOn(fill);
+        Color fill = localOrigin ? grid : bg;
+        Color fg = localOrigin ? contrastOn(grid) : UiKit.readableOn(bg, grid, 4.5);
         double fs = 11.0;
         gc.setFont(Font.font("Monospaced", FontWeight.BOLD, fs));
         double tw = text.length() * fs * 0.62 + 16;
         double x = 10, y = 10, rh = 21;
-        gc.setFill(Color.color(fill.getRed(), fill.getGreen(), fill.getBlue(), 0.95));
+        gc.setFill(Color.color(fill.getRed(), fill.getGreen(), fill.getBlue(), localOrigin ? 0.95 : 0.94));
         gc.fillRoundRect(x, y, tw, rh, 5, 5);
+        if (!localOrigin) {
+            gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.80));
+            gc.setLineWidth(1.2);
+            gc.strokeRoundRect(x + 0.6, y + 0.6, tw - 1.2, rh - 1.2, 5, 5);
+        }
         gc.setFill(fg);
         gc.setTextAlign(TextAlignment.LEFT);
         gc.setTextBaseline(javafx.geometry.VPos.CENTER);

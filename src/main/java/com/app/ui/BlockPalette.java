@@ -29,8 +29,8 @@ import javafx.util.Duration;
  * состояния у каждого элемента.
  */
 public class BlockPalette extends VBox {
-    private static final int PALETTE_WIDTH = 176;
-    private static final int ROW_SPACING = 4;
+    private static final int PALETTE_WIDTH = 252;
+    private static final int ROW_SPACING = 6;
 
     private final com.app.graphics.SpriteManager spriteManager;
     private final ColorConfig rawColors;
@@ -41,7 +41,7 @@ public class BlockPalette extends VBox {
     private final Color power;
     private final Color bridge;
 
-    private int iconSize = 44;
+    private int iconSize = 48;
     private BlockType[] blockTypes;
     private int selectedIndex = 0;
     private Direction currentDirection = Direction.UP;
@@ -68,7 +68,7 @@ public class BlockPalette extends VBox {
     private boolean suppressSpeedListener = false;
 
     public BlockPalette() {
-        super(5);
+        super(6);
         spriteManager = com.app.graphics.SpriteManager.getInstance();
         rawColors = spriteManager.getColors();
         ColorConfig ui = UiKit.uiColors();
@@ -87,7 +87,7 @@ public class BlockPalette extends VBox {
         maxLayers = Math.max(1, Config.getInstance().getLayers());
 
         setStyle("-fx-background-color: " + UiKit.toHex(bg) + ";"
-                + "-fx-padding: 14 12 12 12;"
+                + "-fx-padding: 14 14 12 14;"
                 + "-fx-border-color: " + UiKit.rgba(ink, 0.22) + ";"
                 + "-fx-border-width: 0 0 0 1.5;");
         setPrefWidth(PALETTE_WIDTH);
@@ -95,9 +95,9 @@ public class BlockPalette extends VBox {
         setMaxWidth(PALETTE_WIDTH);
         setAlignment(Pos.TOP_CENTER);
 
-        Label caption = UiKit.label("BLOCKS", Color.web(colors.getGrid(), 0.58), 10.5, true);
+        Label caption = UiKit.label("BLOCKS", Color.web(colors.getGrid(), 0.66), 12.5, true);
         caption.setMaxWidth(Double.MAX_VALUE);
-        caption.setPadding(new Insets(0, 0, 2, 4));
+        caption.setPadding(new Insets(0, 0, 3, 6));
         getChildren().add(caption);
 
         createItems();
@@ -109,7 +109,10 @@ public class BlockPalette extends VBox {
             if (newParent != null) resizePalette();
         });
         sceneProperty().addListener((obs, old, newScene) -> {
-            if (newScene != null) resizePalette();
+            if (newScene != null) {
+                newScene.heightProperty().addListener((h, oldH, newH) -> resizePalette());
+                resizePalette();
+            }
         });
     }
 
@@ -118,11 +121,11 @@ public class BlockPalette extends VBox {
             final int index = i;
             BlockType type = blockTypes[i];
 
-            Label key = UiKit.label(getNumberForIndex(i), Color.web(colors.getGrid(), 0.75), 11, true);
+            Label key = UiKit.label(getNumberForIndex(i), Color.web(colors.getGrid(), 0.82), 13, true);
             key.setAlignment(Pos.CENTER);
-            key.setMinSize(22, 22);
-            key.setPrefSize(22, 22);
-            key.setMaxSize(22, 22);
+            key.setMinSize(30, 30);
+            key.setPrefSize(30, 30);
+            key.setMaxSize(30, 30);
             keyLabels[i] = key;
 
             Canvas canvas = new Canvas(iconSize, iconSize);
@@ -131,12 +134,12 @@ public class BlockPalette extends VBox {
             canvas.setMouseTransparent(true);
             icons[i] = canvas;
 
-            Label name = UiKit.label(type.getName().toUpperCase(java.util.Locale.ROOT), ink, 12.5, true);
+            Label name = UiKit.label(type.getName().toUpperCase(java.util.Locale.ROOT), ink, 14.5, true);
             name.setMaxWidth(Double.MAX_VALUE);
 
-            HBox row = new HBox(8, key, canvas, name);
+            HBox row = new HBox(10, key, canvas, name);
             row.setAlignment(Pos.CENTER_LEFT);
-            row.setPadding(new Insets(3, 6, 3, 6));
+            row.setPadding(new Insets(4, 8, 4, 8));
             row.setMaxWidth(Double.MAX_VALUE);
             row.setCursor(Cursor.HAND);
 
@@ -173,17 +176,19 @@ public class BlockPalette extends VBox {
     }
 
     private void createSpeedControl() {
-        VBox speedBox = new VBox(5);
+        VBox speedBox = new VBox(6);
         speedBox.setPadding(new Insets(6, 0, 0, 0));
         speedBox.setMaxWidth(Double.MAX_VALUE);
 
         speedBox.getChildren().add(separator());
 
-        Label speedLabel = UiKit.label("SIM. SPEED", Color.web(colors.getGrid(), 0.58), 10.5, true);
-        speedLabel.setPadding(new Insets(0, 0, 0, 4));
+        Label speedLabel = UiKit.label("SIM. SPEED", Color.web(colors.getGrid(), 0.68), 12.5, true);
+        speedLabel.setPadding(new Insets(0, 0, 0, 6));
 
         speedField = new TextField(getSpeedString(currentSpeed));
-        speedField.setPrefWidth(PALETTE_WIDTH - 24);
+        speedField.setPrefWidth(PALETTE_WIDTH - 28);
+        speedField.setPrefHeight(42);
+        speedField.setMinHeight(42);
         speedField.setMaxWidth(Double.MAX_VALUE);
         speedField.setAlignment(Pos.CENTER);
         speedField.setStyle(fieldStyle(false));
@@ -209,7 +214,7 @@ public class BlockPalette extends VBox {
             }
         });
 
-        actualTpsLabel = UiKit.label("actual: 0 TPS", Color.web(colors.getGrid(), 0.62), 11, true);
+        actualTpsLabel = UiKit.label("actual: 0 TPS", Color.web(colors.getGrid(), 0.70), 12.5, true);
         actualTpsLabel.setMaxWidth(Double.MAX_VALUE);
         actualTpsLabel.setAlignment(Pos.CENTER);
 
@@ -218,25 +223,25 @@ public class BlockPalette extends VBox {
     }
 
     private void createInfoCard() {
-        VBox card = new VBox(6);
-        card.setPadding(new Insets(8, 10, 8, 10));
+        VBox card = new VBox(8);
+        card.setPadding(new Insets(10, 12, 10, 12));
         card.setMaxWidth(Double.MAX_VALUE);
         card.setStyle("-fx-background-color: " + UiKit.toHex(soft(ink, 0.92)) + ";"
-                + "-fx-background-radius: 7; -fx-border-radius: 7;"
-                + "-fx-border-color: " + UiKit.rgba(ink, 0.16) + "; -fx-border-width: 1;");
+                + "-fx-background-radius: 9; -fx-border-radius: 9;"
+                + "-fx-border-color: " + UiKit.rgba(ink, 0.18) + "; -fx-border-width: 1.2;");
 
-        Label statusCap = UiKit.label("STATUS", Color.web(colors.getGrid(), 0.58), 10, true);
+        Label statusCap = UiKit.label("STATUS", Color.web(colors.getGrid(), 0.68), 12.5, true);
         simStatusDot = new Region();
-        simStatusDot.setMinSize(9, 9);
-        simStatusDot.setPrefSize(9, 9);
-        simStatusDot.setMaxSize(9, 9);
+        simStatusDot.setMinSize(11, 11);
+        simStatusDot.setPrefSize(11, 11);
+        simStatusDot.setMaxSize(11, 11);
         simStatusDot.setStyle("-fx-background-radius: 50%; -fx-background-color: " + UiKit.toHex(signal) + ";");
-        simStatusText = UiKit.label("RUNNING", signal, 12.5, true);
+        simStatusText = UiKit.label("RUNNING", signal, 15, true);
         HBox statusRow = new HBox(7, statusCap, UiKit.spacer(), simStatusDot, simStatusText);
         statusRow.setAlignment(Pos.CENTER_LEFT);
 
-        Label layerCap = UiKit.label("LAYER", Color.web(colors.getGrid(), 0.58), 10, true);
-        layerValueLabel = UiKit.label((currentLayer + 1) + " / " + maxLayers, signal, 12.5, true);
+        Label layerCap = UiKit.label("LAYER", Color.web(colors.getGrid(), 0.68), 12.5, true);
+        layerValueLabel = UiKit.label((currentLayer + 1) + " / " + maxLayers, signal, 15, true);
         HBox layerRow = new HBox(7, layerCap, UiKit.spacer(), layerValueLabel);
         layerRow.setAlignment(Pos.CENTER_LEFT);
 
@@ -255,15 +260,15 @@ public class BlockPalette extends VBox {
 
     private String fieldStyle(boolean focused) {
         String border = focused ? UiKit.toHex(signal) : UiKit.rgba(ink, 0.45);
-        return "-fx-font-family: 'Monospaced'; -fx-font-size: 14px; -fx-font-weight: bold;"
+        return "-fx-font-family: 'Monospaced'; -fx-font-size: 18px; -fx-font-weight: bold;"
                 + "-fx-alignment: center;"
                 + "-fx-background-color: " + UiKit.toHex(bg) + ";"
                 + "-fx-text-fill: " + UiKit.toHex(ink) + ";"
                 + "-fx-control-inner-background: " + UiKit.toHex(bg) + ";"
                 + "-fx-highlight-fill: " + UiKit.toHex(signal) + ";"
                 + "-fx-highlight-text-fill: " + UiKit.toHex(bg) + ";"
-                + "-fx-border-color: " + border + "; -fx-border-width: 2; -fx-border-radius: 5;"
-                + "-fx-background-radius: 5; -fx-padding: 5 8 5 8;"
+                + "-fx-border-color: " + border + "; -fx-border-width: 2; -fx-border-radius: 6;"
+                + "-fx-background-radius: 6; -fx-padding: 8 10 8 10;"
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent;";
     }
 
@@ -349,11 +354,15 @@ public class BlockPalette extends VBox {
     }
 
     private void resizePalette() {
-        if (getScene() == null && getHeight() <= 0) return;
-        double h = getHeight() > 0 ? getHeight() : getScene().getHeight();
-        int target = (int) Math.round((h - 285.0) / 10.0 - 7.0);
-        if (target > 46) target = 46;
-        if (target < 20) target = 20;
+        double h = getScene() != null && getScene().getHeight() > 0
+                ? getScene().getHeight()
+                : (getHeight() > 0 ? getHeight() : 0);
+        if (h <= 0) return;
+        // Высота сцены (а не палитры, которая сама растягивается по содержимому):
+        // 10 строк блоков + крупные SIM. SPEED / STATUS / LAYER должны помещаться целиком.
+        int target = (int) Math.floor((h - 296.0) / 10.0 - 10.0);
+        if (target > 52) target = 52;
+        if (target < 24) target = 24;
         if (target != iconSize) {
             iconSize = target;
             resizeIcons();
@@ -464,7 +473,7 @@ public class BlockPalette extends VBox {
             keyBg = soft(ink, 0.86);
             keyFg = UiKit.readableOn(keyBg, ink, 4.5);
         }
-        key.setStyle(UiKit.fontCss(11, true) + "-fx-alignment: center;"
+        key.setStyle(UiKit.fontCss(13, true) + "-fx-alignment: center;"
                 + "-fx-text-fill: " + UiKit.toHex(keyFg) + ";"
                 + "-fx-background-color: " + UiKit.toHex(keyBg) + ";"
                 + "-fx-background-radius: 5;");

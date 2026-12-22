@@ -43,8 +43,9 @@ public class Camera {
         this.maxCellScreen = Math.max(this.minCellScreen, config.getCellSizeMax());
         this.minZoom = (double) minCellScreen / baseCellSize;
         this.maxZoom = (double) maxCellScreen / baseCellSize;
-        // Клетка на экране всегда целое число пикселей — спрайты и сетка не «плывут» и не дают щелей
-        double initialZoom = snapZoom(1.0);
+        // Клетка на экране всегда целое число пикселей — спрайты и сетка не «плывут» и не дают щелей.
+        // Стартуем крупнее (24 px на клетку вместо 16), чтобы блоки и сетка сразу читались.
+        double initialZoom = snapZoom(1.5);
         this.zoom = initialZoom;
         this.targetZoom = initialZoom;
 
