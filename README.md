@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.8.3.zip`.
+2. Распакуй `Logica-Sandbox-2.8.4.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и базовые
@@ -62,7 +62,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.3.jar
+# → target/Logica-Sandbox-2.8.4.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -373,8 +373,8 @@ Logica-Sandbox/
   PC — independent of the catalog», «Subscribed to catalog v1 — local copy is up to date»,
   «Subscribed — catalog v2 is newer than your local copy» и т. п.
 - **Фильтр в My library.** Под чипами типов появляется строка `ORIGIN`: `ALL` — все локальные
-  файлы (по умолчанию), `LOCAL ONLY` — только независимые файлы (синие), `SUBSCRIBED` — только
-  подписанные копии каталога (зелёные). Рядом (и в Online) — переключатель `UPDATES`, если среди
+  файлы (по умолчанию), `LOCAL ONLY` — только независимые файлы, `SUBSCRIBED` — только
+  подписанные копии каталога. Рядом (и в Online) — переключатель `UPDATES`, если среди
   элементов выбранного типа есть обновления. Фильтр работает вместе с типом и поиском, действует
   только в `My library` и запоминается вместе с остальным состоянием хаба.
 - **Независимая копия или подписка.** У доступного элемента онлайн две кнопки: `DOWNLOAD` —
@@ -383,15 +383,16 @@ Logica-Sandbox/
   подписаться на обновления (создаётся запись в `data/content-state.json`). Если на диске уже лежит
   такой же файл, подписка подхватывает его без повторного скачивания; если файл с тем же именем
   отличается — диалог `REPLACE / KEEP BOTH / CANCEL`. У подписанного элемента в деталях и
-  контекстном меню есть `UPDATE` (когда в каталоге новее), `UNSUBSCRIBE` (снять подписку, файл
-  остаётся независимой локальной копией) и `DELETE` (удалить локальный файл, элемент остаётся в
-  `Online`).
+  контекстном меню есть `UPDATE` (когда в каталоге новее), `SAVE LOCALLY` (снять подписку и
+  оставить файл независимой локальной копией, обновления прекращаются) и `UNSUBSCRIBE` (снять
+  подписку и удалить скачанную локальную копию; элемент остаётся в `Online`). `DELETE` относится
+  к независимым локальным файлам.
 - **Статусы на карточках.** У подписок: `UPDATE AVAILABLE`, `SUBSCRIBED` и `SUBSCRIBED · MODIFIED`
   (локальная копия изменена, `RESET TO REPOSITORY` вернёт версию каталога). Независимые локальные
   файлы и доступные онлайн элементы статусной плашки не имеют — их роль видна по ленте `LOCAL` /
   `ONLINE` и кнопкам действий.
-- **Действия по месту.** Карты: `PLAY MAP`, `RENAME`, `DELETE`, у подписок — `RESET TO REPOSITORY`
-  и `UNSUBSCRIBE`. Схемы: `OPEN IN EDITOR`, `RENAME`, `DUPLICATE`, удаление, сброс. Скрипты:
+- **Действия по месту.** Карты: `PLAY MAP`, `RENAME`, `DELETE`; у подписок — `RESET TO REPOSITORY`,
+  `SAVE LOCALLY` и `UNSUBSCRIBE`. Схемы: `OPEN IN EDITOR`, `RENAME`, `DUPLICATE`, удаление, сброс. Скрипты:
   `OPEN SCRIPT` (редактор скриптов с выбранным файлом), `DELETE`, сброс, публикация и `EDIT INFO` /
   `REMOVE FROM CATALOG` через админа. Текстурпаки: `APPLY TEXTURE PACK` / `ACTIVE TEXTURE PACK`.
   Доступное онлайн — `SUBSCRIBE` и `DOWNLOAD · размер`, подписка с новой версией — `UPDATE TO vN`.
@@ -510,8 +511,8 @@ Logica-Sandbox/
 - **Реестр подписок.** Подписки (элементы, для которых нажали `SUBSCRIBE` или опубликовали файл
   из хаба) хранятся в `data/content-state.json`; независимые локальные файлы туда не записываются.
   Локальные изменения подписанной копии определяются по SHA-256, `RESET TO REPOSITORY` возвращает
-  версию из каталога, `UPDATE` обновляет подписку, `UNSUBSCRIBE` снимает подписку и оставляет файл
-  на диске.
+  версию из каталога, `UPDATE` обновляет подписку, `SAVE LOCALLY` снимает подписку и оставляет файл
+  на диске независимой локальной копией, `UNSUBSCRIBE` снимает подписку и удаляет скачанную копию.
 
 ---
 
@@ -533,9 +534,10 @@ Logica-Sandbox/
 совпадает с каталогом), `UPDATE` (в каталоге новее), `SUBSCRIBED · MODIFIED` (`INSTALLED_MODIFIED` —
 локальные правки подписанной копии), `LOCAL` (независимый файл без подписки). `DOWNLOAD` — это
 копия файла в `data/` без записи в реестр; `SUBSCRIBE` — копия плюс запись подписки. Публикация —
-файл уходит в каталог, а локальная копия становится подпиской. `UNSUBSCRIBE` убирает подписку,
-оставляя файл независимой локальной копией; `DELETE` удаляет локальный файл и подписку, оставляя
-элемент в `Online`; `REMOVE FROM CATALOG` убирает элемент из репозитория и снимает подписку,
+файл уходит в каталог, а локальная копия становится подпиской. `SAVE LOCALLY` убирает подписку,
+оставляя файл независимой локальной копией; `UNSUBSCRIBE` убирает подписку и удаляет скачанный
+файл, оставляя элемент в `Online`; `DELETE` удаляет независимый локальный файл;
+`REMOVE FROM CATALOG` убирает элемент из репозитория и снимает подписку,
 оставляя файл локальным. Обновляется только `index.json` (по `F5` и при запуске), файлы — только по
 кнопке.
 
@@ -547,7 +549,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.3.jar
+# → target/Logica-Sandbox-2.8.4.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -590,14 +592,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.8.3.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.8.4.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.8.3 `
+  --app-version 2.8.4 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.8.3.jar `
+  --main-jar Logica-Sandbox-2.8.4.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

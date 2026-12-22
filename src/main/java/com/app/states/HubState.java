@@ -201,6 +201,7 @@ public class HubState implements State {
     private boolean noticeError = false;
     private String deleteArmedKey = null;
     private String resetArmedKey = null;
+    private String unsubscribeArmedKey = null;
     private boolean newMapForm = false;
     private String renameKey = null;
     private double savedScrollV = 0;
@@ -1116,6 +1117,7 @@ public class HubState implements State {
             setNotice("", false);
             deleteArmedKey = null;
             resetArmedKey = null;
+            unsubscribeArmedKey = null;
             catalogRemoveArmedKey = null;
         }
         selectedKey = key;
@@ -1770,9 +1772,10 @@ public class HubState implements State {
             }
             if (e.item != null) {
                 items.add(new ContextMenuPopup.Item("RESET TO REPOSITORY", () -> requestReset(e)));
-                items.add(new ContextMenuPopup.Item("UNSUBSCRIBE (KEEP FILE)", () -> unsubscribeEntry(e)));
-            }
-            if (!e.builtIn) {
+                items.add(new ContextMenuPopup.Item("SAVE LOCALLY", () -> saveLocalCopy(e)));
+                items.add(ContextMenuPopup.Item.confirm("UNSUBSCRIBE", "CONFIRM UNSUBSCRIBE?",
+                        () -> unsubscribeEntry(e)));
+            } else if (!e.builtIn) {
                 items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteEntry(e)));
             }
             if (items.size() == 1) items.add(ContextMenuPopup.Item.info("NO ACTIONS"));
@@ -2382,19 +2385,25 @@ public class HubState implements State {
                 extra.getChildren().add(smallAction("DUPLICATE", false, () -> duplicateCircuit(e)));
             }
             if (e.item != null) {
-                boolean armed = e.key.equals(resetArmedKey);
-                extra.getChildren().add(smallAction(armed ? "CONFIRM RESET?" : "RESET TO REPOSITORY", armed, () -> confirmOrRunReset(e)));
-                Button unsub = smallAction("UNSUBSCRIBE", false, () -> unsubscribeEntry(e));
-                Tooltip.install(unsub, new Tooltip("Stop updates and keep the file as an independent local copy"));
+                boolean armedReset = e.key.equals(resetArmedKey);
+                extra.getChildren().add(smallAction(armedReset ? "CONFIRM RESET?" : "RESET TO REPOSITORY", armedReset,
+                        () -> confirmOrRunReset(e)));
+                Button saveLocal = smallAction("SAVE LOCALLY", false, () -> saveLocalCopy(e));
+                Tooltip.install(saveLocal, new Tooltip("Stop updates and keep this file as an independent local copy"));
+                extra.getChildren().add(saveLocal);
+                boolean armedUnsub = e.key.equals(unsubscribeArmedKey);
+                Button unsub = smallAction(armedUnsub ? "CONFIRM UNSUBSCRIBE?" : "UNSUBSCRIBE", armedUnsub,
+                        () -> confirmOrRunUnsubscribe(e));
+                Tooltip.install(unsub, new Tooltip("Unsubscribe and delete the downloaded local copy; the item stays in Online"));
                 extra.getChildren().add(unsub);
+            } else if (!e.builtIn) {
+                boolean armedDelete = e.key.equals(deleteArmedKey);
+                extra.getChildren().add(smallAction(armedDelete ? "CONFIRM DELETE?" : "DELETE", armedDelete,
+                        () -> confirmOrRunDelete(e)));
             }
-            if (!e.builtIn) {
-                boolean armed = e.key.equals(deleteArmedKey);
-                extra.getChildren().add(smallAction(armed ? "CONFIRM DELETE?" : "DELETE", armed, () -> confirmOrRunDelete(e)));
-                if (AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
-                    extra.getChildren().add(smallAction(e.item != null ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY", false,
-                            () -> openPublishForm(e)));
-                }
+            if (!e.builtIn && AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
+                extra.getChildren().add(smallAction(e.item != null ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY", false,
+                        () -> openPublishForm(e)));
             }
         }
         if (AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
@@ -2447,7 +2456,11 @@ public class HubState implements State {
     }
 
     /** Сделать подписанную копию независимой: снять подписку, файл остаётся на ПК. */
-    private void unsubscribeEntry(LibraryEntry e) {
+    /**
+     * SAVE LOCALLY — отдельная функция: отписаться от обновлений, но оставить файл на диске
+     * как независимую локальную копию (запись подписки удаляется, файл не трогается).
+     */
+    private void saveLocalCopy(LibraryEntry e) {
         if (e == null || e.item == null || !e.isLocal() || busyKey != null || catalogBusyKey != null) return;
         ContentItem item = e.item;
         String localFile = e.localFile;
@@ -2465,7 +2478,13 @@ public class HubState implements State {
         } else {
             refreshChrome();
         }
-        setNotice("Unsubscribed \"" + item.displayTitle() + "\" \u2014 file stays on this PC as a local copy", false);
+        setNotice("Saved \"" + item.displayTitle() + "\" locally \u2014 file stays on this PC as an independent copy; updates stopped", false);
+    }
+
+    /** UNSUBSCRIBE — отдельная функция: снять подписку и удалить скачанную локальную копию; элемент остаётся в Online. */
+    private void unsubscribeEntry(LibraryEntry e) {
+        if (e == null || e.item == null || !e.isLocal() || busyKey != null || catalogBusyKey != null) return;
+        removeLocalEntry(e, true);
     }
 
     private Button smallAction(String text, boolean danger, Runnable run) {
@@ -2478,6 +2497,7 @@ public class HubState implements State {
         if (!e.key.equals(deleteArmedKey)) {
             deleteArmedKey = e.key;
             resetArmedKey = null;
+            unsubscribeArmedKey = null;
             refreshDetail();
             return;
         }
@@ -2485,10 +2505,23 @@ public class HubState implements State {
         deleteEntry(e);
     }
 
+    private void confirmOrRunUnsubscribe(LibraryEntry e) {
+        if (!e.key.equals(unsubscribeArmedKey)) {
+            unsubscribeArmedKey = e.key;
+            deleteArmedKey = null;
+            resetArmedKey = null;
+            refreshDetail();
+            return;
+        }
+        unsubscribeArmedKey = null;
+        unsubscribeEntry(e);
+    }
+
     private void confirmOrRunReset(LibraryEntry e) {
         if (!e.key.equals(resetArmedKey)) {
             resetArmedKey = e.key;
             deleteArmedKey = null;
+            unsubscribeArmedKey = null;
             refreshDetail();
             return;
         }
@@ -3238,6 +3271,7 @@ public class HubState implements State {
             catalogRemoveArmedKey = e.key;
             deleteArmedKey = null;
             resetArmedKey = null;
+            unsubscribeArmedKey = null;
             refreshDetail();
             return;
         }
@@ -3835,6 +3869,11 @@ public class HubState implements State {
     }
 
     private void deleteEntry(LibraryEntry e) {
+        if (e == null || !e.isLocal() || e.builtIn || e.item != null || busyKey != null || catalogBusyKey != null) return;
+        removeLocalEntry(e, false);
+    }
+
+    private void removeLocalEntry(LibraryEntry e, boolean unsubscribe) {
         if (e == null || !e.isLocal() || e.builtIn || busyKey != null || catalogBusyKey != null) return;
         boolean ok;
         if (e.kind == ContentItem.Kind.MAP) {
@@ -3860,8 +3899,12 @@ public class HubState implements State {
         String keep = linked && area == Area.ONLINE ? e.item.key() : null;
         state.unregisterByLocalFile(e.kind, e.localFile);
         if (e.key.equals(selectedKey)) selectedKey = null;
-        setNotice(linked ? "Deleted local copy \"" + e.displayTitle() + "\" \u2014 item stays online"
-                : "Deleted \"" + e.displayTitle() + "\"", false);
+        if (unsubscribe) {
+            setNotice("Unsubscribed from \"" + e.displayTitle() + "\" \u2014 local copy removed; item stays online", false);
+        } else {
+            setNotice(linked ? "Deleted local copy \"" + e.displayTitle() + "\" \u2014 item stays online"
+                    : "Deleted \"" + e.displayTitle() + "\"", false);
+        }
         if (linked && keep != null && mode == Mode.LIBRARY) {
             pendingScrollKey = null;
             reloadIndex(keep);
