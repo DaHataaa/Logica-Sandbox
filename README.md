@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.8.4.zip`.
+2. Распакуй `Logica-Sandbox-2.8.5.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и базовые
@@ -62,7 +62,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.4.jar
+# → target/Logica-Sandbox-2.8.5.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -504,10 +504,19 @@ Logica-Sandbox/
   показывается в собственных цветах: все его PNG-блоки в одну линию прямо на сетке пака. Кеш
   учитывает версию элемента, время изменения файла и активную палитру: при смене текстурпака
   превью всех карт, схем и скриптов сразу перерисовываются.
-- **Текстурпаки.** Карточка показывает превью с блоками на сетке в цветах пака, а панель деталей —
-  **все** PNG-спрайты пака (включая дополнительные, если они есть в паке) и **все** цвета из `colors.json`.
-  Скачанный пак сохраняется в `data/texturepacks/<Имя>` и применяется кнопкой `APPLY TEXTURE PACK`;
-  при удалении локальных паков приложение возвращается к встроенной теме `Classic`.
+- **Текстурпаки.** Карточка показывает превью **только с блоками** на сетке в цветах пака (без
+  образцов палитры рядом), а панель деталей — **все** PNG-спрайты пака (включая дополнительные,
+  если они есть в паке) и **все** цвета из `colors.json`. Скачанный пак сохраняется в
+  `data/texturepacks/<Имя>` и применяется кнопкой `APPLY TEXTURE PACK`; при удалении локальных
+  паков приложение возвращается к встроенной теме `Classic`.
+- **Редактор текстурпаков.** У локального или подписанного пака в деталях и контекстном меню есть
+  `EDIT TEXTURE PACK`: слева список спрайтов, в центре пиксельный холст 16×16 (`PENCIL` / `ERASER` /
+  `CLEAR`, левая кнопка мыши рисует, правая стирает) и живое превью всех блоков на сетке в цветах
+  пака (только блоки, без палитры рядом), справа — выбор цвета выбранного спрайта (`ColorPicker` и
+  hex-поле) и палитра всего пака. `SAVE PACK` записывает `PNG` и `colors.json` в
+  `data/texturepacks/<Имя>`; превью карточки и активная тема обновляются сразу. Изменения
+  подписанного пака помечаются `SUBSCRIBED · MODIFIED` и публикуются как обновление. Для встроенного
+  `Classic` кнопка `EDIT AS COPY...` создаёт редактируемую локальную копию `Classic Copy`.
 - **Реестр подписок.** Подписки (элементы, для которых нажали `SUBSCRIBE` или опубликовали файл
   из хаба) хранятся в `data/content-state.json`; независимые локальные файлы туда не записываются.
   Локальные изменения подписанной копии определяются по SHA-256, `RESET TO REPOSITORY` возвращает
@@ -549,7 +558,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.4.jar
+# → target/Logica-Sandbox-2.8.5.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -592,14 +601,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.8.4.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.8.5.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.8.4 `
+  --app-version 2.8.5 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.8.4.jar `
+  --main-jar Logica-Sandbox-2.8.5.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

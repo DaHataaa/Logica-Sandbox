@@ -3,6 +3,7 @@ package com.app.content;
 import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitRenderer;
 import com.app.graphics.ColorConfig;
+import com.app.graphics.DefaultTheme;
 import com.app.graphics.SpriteManager;
 import javafx.geometry.VPos;
 import javafx.scene.SnapshotParameters;
@@ -81,7 +82,21 @@ public final class LibraryPreviewRenderer {
             Path p = e.localPath;
             if (p == null || !Files.exists(p)) return -1;
             if (Files.isDirectory(p)) {
-                return Files.getLastModifiedTime(p).toMillis() * 31L + 7L;
+                long stamp = Files.getLastModifiedTime(p).toMillis() * 31L + 7L;
+                long files = 0;
+                try (java.util.stream.Stream<Path> stream = Files.list(p)) {
+                    for (Path f : (Iterable<Path>) stream::iterator) {
+                        if (!Files.isRegularFile(f)) continue;
+                        String n = f.getFileName().toString();
+                        if (n.startsWith(".") || n.endsWith(".tmp")) continue;
+                        long part = n.hashCode() * 131L + Files.getLastModifiedTime(f).toMillis() * 17L + Files.size(f) * 7L;
+                        files += part;
+                    }
+                } catch (Exception ignored) {
+                }
+                // Содержимое файлов пака меняется при редактировании, а mtime папки — нет:
+                // поэтому учитываем каждый PNG/colors.json, иначе превью карточки останется старым.
+                return stamp * 31L + files;
             }
             return Files.getLastModifiedTime(p).toMillis() * 131L + Files.size(p);
         } catch (Exception ex) {
@@ -100,10 +115,11 @@ public final class LibraryPreviewRenderer {
 
     /** Превью для записи; для локальных рисуется/берётся из кеша, для онлайн-без-локали — null. */
     public static Image get(LibraryEntry e) {
-        if (e == null || e.localPath == null || !Files.exists(e.localPath)) return null;
-        long stamp = stampOf(e);
+        if (e == null) return null;
+        if (!e.builtIn && (e.localPath == null || !Files.exists(e.localPath))) return null;
+        long stamp = e.builtIn ? 1L : stampOf(e);
         if (stamp < 0) return null;
-        String key = e.key + "|" + e.localPath.toAbsolutePath().normalize() + "|" + themeSignature();
+        String key = e.key + "|" + (e.builtIn ? "builtin" : e.localPath.toAbsolutePath().normalize()) + "|" + themeSignature();
         Cached c = CACHE.get(key);
         if (c != null && c.stamp == stamp) return c.image;
         Object parsed = (e.kind == ContentItem.Kind.MAP || e.kind == ContentItem.Kind.CIRCUIT
@@ -193,7 +209,7 @@ public final class LibraryPreviewRenderer {
                     drawScript(gc, castLines(parsed), SpriteManager.getInstance().getColors());
                     break;
                 default:
-                    drawPack(gc, e.localPath, e.packColors, LibraryIndex.orderedSprites(e.packSprites));
+                    drawPack(gc, e.localPath, e.builtIn, e.packColors, LibraryIndex.orderedSprites(e.packSprites));
             }
         } catch (Exception ex) {
             drawErrorCard(gc, e);
@@ -463,7 +479,7 @@ public final class LibraryPreviewRenderer {
 
     // ---------------- Texture packs ----------------
 
-    private static void drawPack(GraphicsContext gc, Path dir, Map<String, String> colors, List<String> sprites) throws Exception {
+    private static void drawPack(GraphicsContext gc, Path dir, boolean builtIn, Map<String, String> colors, List<String> sprites) throws Exception {
         Color bg = parseColor(colors.get("background"), Color.WHITE);
         Color grid = parseColor(colors.get("grid"), Color.BLACK);
         List<String> sprs = sprites == null || sprites.isEmpty()
@@ -499,10 +515,10 @@ public final class LibraryPreviewRenderer {
             String spr = sprs.get(i);
             gc.setFill(bg);
             gc.fillRect(x, y, cell, cell);
-            Path sp = dir.resolve(spr + ".png");
-            if (Files.isRegularFile(sp)) {
+            Path sp = builtIn || dir == null ? null : dir.resolve(spr + ".png");
+            if (builtIn || (sp != null && Files.isRegularFile(sp))) {
                 Color tint = parseColor(colors.get(spr), grid);
-                WritableImage img = tintedSprite(sp, tint);
+                WritableImage img = builtIn ? tintedDefaultSprite(spr, tint) : tintedSprite(sp, tint);
                 if (img != null) {
                     double inset = Math.max(3, cell * 0.07);
                     gc.drawImage(img, x + inset, y + inset, cell - inset * 2, cell - inset * 2);
@@ -529,6 +545,27 @@ public final class LibraryPreviewRenderer {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Превью встроенного Classic из DefaultTheme: только блоки-спрайты на сетке пака, без образцов цветов. */
+    private static WritableImage tintedDefaultSprite(String spriteName, Color tint) {
+        int[] px = DefaultTheme.sprite(spriteName);
+        if (px == null || px.length != DefaultTheme.SIZE * DefaultTheme.SIZE) return null;
+        int w = DefaultTheme.SIZE, h = DefaultTheme.SIZE;
+        WritableImage out = new WritableImage(w, h);
+        PixelWriter pw = out.getPixelWriter();
+        int tr = (int) Math.round(tint.getRed() * 255);
+        int tg = (int) Math.round(tint.getGreen() * 255);
+        int tb = (int) Math.round(tint.getBlue() * 255);
+        for (int i = 0; i < px.length; i++) {
+            int argb = px[i];
+            int a = (argb >>> 24) & 0xFF;
+            int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+            if (a < 16) pw.setArgb(i % w, i / w, 0);
+            else if (r < 40 && g < 40 && b < 40) pw.setArgb(i % w, i / w, (0xFF << 24) | (tr << 16) | (tg << 8) | tb);
+            else pw.setArgb(i % w, i / w, 0);
+        }
+        return out;
     }
 
     private static WritableImage tintedSprite(Path png, Color tint) {

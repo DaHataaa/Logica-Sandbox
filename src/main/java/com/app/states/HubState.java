@@ -21,10 +21,12 @@ import com.app.core.World;
 import com.app.graphics.ColorConfig;
 import com.app.graphics.DefaultTheme;
 import com.app.graphics.SpriteManager;
+import com.app.graphics.TexturePackIO;
 import com.app.ui.CircuitLibraryDialog;
 import com.app.ui.ContextMenuPopup;
 import com.app.ui.HelpDialog;
 import com.app.ui.ScriptsDialog;
+import com.app.ui.TexturePackEditorDialog;
 import com.app.ui.UiKit;
 import com.app.ui.UpdateDialog;
 import com.app.update.UpdateInfo;
@@ -1770,6 +1772,10 @@ public class HubState implements State {
                 items.add(new ContextMenuPopup.Item("RENAME", () -> startRename(e)));
                 items.add(new ContextMenuPopup.Item("DUPLICATE", () -> duplicateCircuit(e)));
             }
+            if (e.kind == ContentItem.Kind.TEXTUREPACK) {
+                items.add(new ContextMenuPopup.Item(e.builtIn ? "EDIT AS COPY..." : "EDIT TEXTURE PACK...",
+                        () -> editTexturePack(e)));
+            }
             if (e.item != null) {
                 items.add(new ContextMenuPopup.Item("RESET TO REPOSITORY", () -> requestReset(e)));
                 items.add(new ContextMenuPopup.Item("SAVE LOCALLY", () -> saveLocalCopy(e)));
@@ -2383,6 +2389,17 @@ public class HubState implements State {
             } else if (e.kind == ContentItem.Kind.CIRCUIT) {
                 extra.getChildren().add(smallAction("RENAME", false, () -> startRename(e)));
                 extra.getChildren().add(smallAction("DUPLICATE", false, () -> duplicateCircuit(e)));
+            }
+            if (e.kind == ContentItem.Kind.TEXTUREPACK) {
+                if (e.builtIn) {
+                    Button edit = smallAction("EDIT AS COPY...", false, () -> editTexturePack(e));
+                    Tooltip.install(edit, new Tooltip("Create an editable local copy of the built-in Classic theme"));
+                    extra.getChildren().add(edit);
+                } else {
+                    Button edit = smallAction("EDIT TEXTURE PACK", false, () -> editTexturePack(e));
+                    Tooltip.install(edit, new Tooltip("Open pixel editor: sprites, palette and live block preview"));
+                    extra.getChildren().add(edit);
+                }
             }
             if (e.item != null) {
                 boolean armedReset = e.key.equals(resetArmedKey);
@@ -3688,6 +3705,77 @@ public class HubState implements State {
     private void playMapStem(String stem) {
         if (stem == null || stem.isEmpty()) return;
         nextState = new MainState(stem);
+    }
+
+    /**
+     * Открывает редактор текстурпака. Для встроенного Classic сначала создаёт
+     * редактируемую локальную копию в data/texturepacks, чтобы оригинал в коде не менялся.
+     */
+    private void editTexturePack(LibraryEntry e) {
+        if (e == null || e.kind != ContentItem.Kind.TEXTUREPACK || !e.isLocal()
+                || busyKey != null || publishBusy) return;
+        if (e.builtIn) {
+            try {
+                String name = TexturePackIO.createCopyFromBuiltIn(ContentState.packsDir());
+                String localKey = LibraryIndex.localKey(ContentItem.Kind.TEXTUREPACK, name);
+                pendingScrollKey = localKey;
+                reloadIndex(localKey);
+                LibraryEntry copy = index == null ? null : index.findByKey(localKey);
+                if (copy == null) {
+                    setNotice("Could not create editable copy of \"" + e.displayTitle() + "\"", true);
+                    refreshChrome();
+                    return;
+                }
+                setNotice("Created editable local copy \"" + name + "\"", false);
+                openTexturePackEditor(copy);
+            } catch (Exception ex) {
+                setNotice("Could not create editable copy: " + ex.getMessage(), true);
+                refreshChrome();
+            }
+            return;
+        }
+        openTexturePackEditor(e);
+    }
+
+    private void openTexturePackEditor(LibraryEntry e) {
+        if (e == null || e.kind != ContentItem.Kind.TEXTUREPACK || !e.isLocal() || e.builtIn
+                || busyKey != null || publishBusy) return;
+        if (e.localPath == null || !Files.isDirectory(e.localPath)) {
+            setNotice("Texture pack folder not found.", true);
+            refreshChrome();
+            return;
+        }
+        Window w = window();
+        Stage owner = w instanceof Stage ? (Stage) w : null;
+        String packName = e.localFile;
+        String key = e.key;
+        boolean saved = TexturePackEditorDialog.show(owner, packName, e.localPath);
+        if (!saved) {
+            refreshChrome();
+            return;
+        }
+        boolean active = packName.equalsIgnoreCase(config.getCurrentTexturepack());
+        if (active) {
+            try {
+                // Перечитываем и colors.json, и PNG-спрайты активного пака (reloadSprites() один
+                // только спрайты перезагружает, а палитра осталась бы старой).
+                SpriteManager.getInstance().changeTexturepack(packName);
+                config.save();
+                StyleManager.generateCSS();
+                Scene sc = root.getScene();
+                if (sc != null) StyleManager.refresh(sc);
+                initColors();
+            } catch (Exception ex) {
+                setNotice("Saved, but could not refresh the active theme: " + ex.getMessage(), true);
+            }
+        }
+        reloadIndex(key);
+        if (active) {
+            savedScrollV = cardsScroll == null ? 0 : cardsScroll.getVvalue();
+            buildRoot();
+            restoreScrollSoon();
+        }
+        setNotice("Saved texture pack \"" + packName + "\"" + (active ? " and refreshed the active theme" : ""), false);
     }
 
     private void openScriptEditor(LibraryEntry e) {
