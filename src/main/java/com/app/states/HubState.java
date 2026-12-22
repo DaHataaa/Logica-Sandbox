@@ -264,8 +264,6 @@ public class HubState implements State {
     private final Map<Area, Label> areaCounts = new EnumMap<>(Area.class);
     private final Map<KindFilter, Button> chipButtons = new EnumMap<>(KindFilter.class);
     private final Map<OriginFilter, Button> originChipButtons = new EnumMap<>(OriginFilter.class);
-    /** Подобранные под активную палитру цвета типов (см. computeTypeAccents). */
-    private final Map<ContentItem.Kind, Color> typeAccents = new EnumMap<>(ContentItem.Kind.class);
     private HBox originRow;
     private HBox originChipsBox;
     private Label originCaption;
@@ -343,7 +341,6 @@ public class HubState implements State {
         power = Color.web(colors.getPower());
         peg = Color.web(colors.getPeg());
         bridge = Color.web(colors.getBridge());
-        typeAccents.clear();
     }
 
     private Color soft(Color tint, double amount) {
@@ -721,15 +718,25 @@ public class HubState implements State {
         return UiKit.contrastOn(fill);
     }
 
-    private HBox originLegendRow(String text, boolean filled, String caption) {
-        Color fill = filled ? grid : bg;
-        Color fg = filled ? contrastOn(grid) : UiKit.readableOn(bg, grid, 4.5);
+    /** Приглушённый цвет надписи LOCAL: без заливки, но читаемый на фоне bg. */
+    private Color originLocalInk() {
+        return UiKit.readableOn(bg, soft(grid, 0.40), 3.0);
+    }
+
+    private HBox originLegendRow(String text, boolean localOrigin, String caption) {
         Label pill = new Label(text);
-        pill.setStyle(UiKit.fontCss(9.5, true) + "-fx-text-fill: " + UiKit.toHex(fg) + ";"
-                + "-fx-background-color: " + UiKit.toHex(fill) + ";"
-                + (filled ? "" : "-fx-border-color: " + UiKit.rgba(grid, 0.75) + ";"
-                        + " -fx-border-width: 1; -fx-border-radius: 4;")
-                + "-fx-background-radius: 4; -fx-padding: 2 6 2 6;");
+        pill.setMinWidth(58);
+        pill.setAlignment(Pos.CENTER);
+        if (localOrigin) {
+            // LOCAL — неприметная надпись без плашки: фон как у сайдбара, только приглушённый текст.
+            pill.setStyle(UiKit.fontCss(9.5, true) + "-fx-text-fill: " + UiKit.toHex(originLocalInk()) + ";"
+                    + "-fx-background-color: transparent; -fx-padding: 2 6 2 6;");
+        } else {
+            // ONLINE — сплошная плашка цветом peg, закреплённым за онлайн-элементами.
+            pill.setStyle(UiKit.fontCss(9.5, true) + "-fx-text-fill: " + UiKit.toHex(contrastOn(peg)) + ";"
+                    + "-fx-background-color: " + UiKit.toHex(peg) + ";"
+                    + "-fx-background-radius: 4; -fx-padding: 2 6 2 6;");
+        }
         Label cap = UiKit.label(caption, Color.web(colors.getGrid(), 0.72), 11.5, false);
         HBox row = new HBox(7, pill, cap);
         row.setAlignment(Pos.CENTER_LEFT);
@@ -1822,7 +1829,7 @@ public class HubState implements State {
 
     /**
      * Фон карточки всегда слегка тонирован цветом её типа (map — bridge, circuit — signal,
-     * script — not, pack — power), чтобы типы легко различались визуально.
+     * script — or, pack — power), чтобы типы легко различались визуально.
      * Выделение добавляет только толстую нейтральную обводку, не подменяя фон и не
      * используя цвет типа (иначе selection путался бы с CIRCUIT/TEXTURE PACK).
      */
@@ -1863,95 +1870,18 @@ public class HubState implements State {
         return pct + "%";
     }
 
-    private Color accentFor(ContentItem.Kind kind) {
-        if (typeAccents.isEmpty()) computeTypeAccents();
-        Color c = typeAccents.get(kind);
-        return c != null ? c : power;
-    }
-
     /**
-     * Цвета типов берутся из палитры блоков активной темы, но подбираются так, чтобы у каждого
-     * типа был заметный и отличный от остальных оттенок. Основной кандидат (MAP — bridge,
-     * CIRCUIT — signal_on, SCRIPT — not, TEXTURE PACK — power) принимается, только если он
-     * виден на фоне и не сливается с уже выбранными типами; иначе берётся следующий цвет
-     * палитры. Например, в Classic not (#BB22FF) почти совпадает с bridge (#5522FF), поэтому
-     * SCRIPT получает зелёный peg, а не второй фиолетовый.
+     * Цвет типа — строго цвет соответствующего блока активной темы: MAP — bridge,
+     * CIRCUIT — signal_on, SCRIPT — or, TEXTURE PACK — power. Цвет peg закреплён за
+     * онлайн-происхождением (лента ONLINE, ● SUBSCRIBED, CONNECTED) и типам не выдаётся.
      */
-    private void computeTypeAccents() {
-        typeAccents.clear();
-        // Пул цветов палитры блоков: bridge, signal_on, peg, power, not, getter, text, arrow.
-        Color[] pool = {
-                bridge, signal, peg, power,
-                parseColor(colors.getNot(), signal),
-                parseColor(colors.getGetter(), grid),
-                parseColor(colors.getText(), grid),
-                parseColor(colors.getArrow(), grid)
-        };
-        // Порядок предпочтений для MAP, CIRCUIT, SCRIPT, TEXTUREPACK.
-        int[][] prefs = {
-                {0, 1, 2, 4, 3, 5, 6, 7},
-                {1, 3, 2, 4, 0, 5, 6, 7},
-                {4, 5, 2, 1, 3, 0, 6, 7},
-                {3, 4, 2, 0, 1, 5, 6, 7}
-        };
-        ContentItem.Kind[] kinds = {
-                ContentItem.Kind.MAP, ContentItem.Kind.CIRCUIT,
-                ContentItem.Kind.SCRIPT, ContentItem.Kind.TEXTUREPACK
-        };
-        double[] bgLab = labOf(bg);
-        double[] gridLab = labOf(grid);
-        List<Color> chosen = new ArrayList<>();
-        for (int i = 0; i < kinds.length; i++) {
-            Color best = null;
-            Color fallback = null;
-            double fallbackScore = -1;
-            for (int idx : prefs[i]) {
-                Color c = pool[idx];
-                if (c == null) continue;
-                double[] lab = labOf(c);
-                boolean visible = deltaE(lab, bgLab) >= 28 && deltaE(lab, gridLab) >= 22;
-                if (!visible) continue;
-                double minDist = 200;
-                for (Color d : chosen) minDist = Math.min(minDist, deltaE(lab, labOf(d)));
-                if (minDist >= 45) {
-                    best = c;
-                    break;
-                }
-                if (minDist > fallbackScore) {
-                    fallback = c;
-                    fallbackScore = minDist;
-                }
-            }
-            Color pick = best != null ? best : (fallback != null ? fallback : pool[prefs[i][0]]);
-            typeAccents.put(kinds[i], pick);
-            chosen.add(pick);
+    private Color accentFor(ContentItem.Kind kind) {
+        switch (kind) {
+            case MAP: return bridge;
+            case CIRCUIT: return signal;
+            case SCRIPT: return parseColor(colors.getOr(), signal);
+            default: return power;
         }
-    }
-
-    private static double lin(double v) {
-        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-    }
-
-    private static double labF(double t) {
-        return t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16.0 / 116.0;
-    }
-
-    private static double[] labOf(Color c) {
-        double r = lin(c.getRed()), g = lin(c.getGreen()), b = lin(c.getBlue());
-        double x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
-        double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        double z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
-        double fx = labF(x), fy = labF(y), fz = labF(z);
-        return new double[]{116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)};
-    }
-
-    private static double deltaE(double[] a, double[] b) {
-        double dl = a[0] - b[0], da = a[1] - b[1], db = a[2] - b[2];
-        return Math.sqrt(dl * dl + da * da + db * db);
-    }
-
-    private static double deltaE(Color a, Color b) {
-        return deltaE(labOf(a), labOf(b));
     }
 
     private Label pill(String text, Color fill) {
@@ -2132,23 +2062,26 @@ public class HubState implements State {
         return c;
     }
 
-    /** Угловая плашка на превью: LOCAL — тёмная заливка, ONLINE — светлая с контуром (цвет не занят типом). */
+    /**
+     * Угловая плашка на превью. LOCAL — неприметная надпись на фоне bg без плашки и контура;
+     * ONLINE — сплошная заливка peg (цвет онлайн-элементов), контрастный текст.
+     */
     private void drawOriginRibbon(GraphicsContext gc, double w, double h, boolean localOrigin) {
         String text = localOrigin ? "LOCAL" : "ONLINE";
-        Color fill = localOrigin ? grid : bg;
-        Color fg = localOrigin ? contrastOn(grid) : UiKit.readableOn(bg, grid, 4.5);
         double fs = 11.0;
         gc.setFont(Font.font("Monospaced", FontWeight.BOLD, fs));
         double tw = text.length() * fs * 0.62 + 16;
         double x = 10, y = 10, rh = 21;
-        gc.setFill(Color.color(fill.getRed(), fill.getGreen(), fill.getBlue(), localOrigin ? 0.95 : 0.94));
-        gc.fillRoundRect(x, y, tw, rh, 5, 5);
-        if (!localOrigin) {
-            gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.80));
-            gc.setLineWidth(1.2);
-            gc.strokeRoundRect(x + 0.6, y + 0.6, tw - 1.2, rh - 1.2, 5, 5);
+        if (localOrigin) {
+            Color fill = bg;
+            gc.setFill(Color.color(fill.getRed(), fill.getGreen(), fill.getBlue(), 0.92));
+            gc.fillRoundRect(x, y, tw, rh, 5, 5);
+            gc.setFill(originLocalInk());
+        } else {
+            gc.setFill(peg);
+            gc.fillRoundRect(x, y, tw, rh, 5, 5);
+            gc.setFill(contrastOn(peg));
         }
-        gc.setFill(fg);
         gc.setTextAlign(TextAlignment.LEFT);
         gc.setTextBaseline(javafx.geometry.VPos.CENTER);
         gc.fillText(text, x + 8, y + rh / 2.0 + 0.5);

@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.8.6.zip`.
+2. Распакуй `Logica-Sandbox-2.8.7.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и базовые
@@ -62,7 +62,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.6.jar
+# → target/Logica-Sandbox-2.8.7.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -367,17 +367,17 @@ Logica-Sandbox/
   фильтрах добавляется `showing N` — сколько карточек показано сейчас. Если `UPDATES` выбран, он
   временно заменяет фильтр происхождения; клик по `ALL / LOCAL ONLY / SUBSCRIBED` возвращает его.
 - **Метки и цвета.** Цвет есть только у типа контента, и он берётся из палитры блоков активной
-  темы: `MAP` — `bridge`, `CIRCUIT` — `signal_on`, `SCRIPT` — `not`, `TEXTURE PACK` — `power`.
-  Если в теме два кандидата сливаются (например, в `Classic` `not` почти совпадает с `bridge`),
-  для типа берётся следующий отличимый цвет палитры — так все четыре метки остаются разными.
+  темы: `MAP` — `bridge`, `CIRCUIT` — `signal_on`, `SCRIPT` — `or`, `TEXTURE PACK` — `power`.
   Этим же цветом слегка тонирован фон карточки (при наведении и нажатии чуть сильнее), а
-  выбранная карточка отличается только толстой нейтральной рамкой. Происхождение нейтрально:
-  `LOCAL` — тёмная сплошная лента, `ONLINE` — светлая с контуром. Статусы — контурные плашки с
-  символом: `↑ UPDATE AVAILABLE` и `SUBSCRIBED · MODIFIED` нейтральные, `● SUBSCRIBED` — зелёный
-  контур. В сайдбаре памятка (`LOCAL` — only on this PC, `ONLINE` — catalog & updates), а в
-  деталях — одна короткая строка-пояснение: «Local file on this PC — independent of the
-  catalog», «Subscribed to catalog v1 — local copy is up to date», «Subscribed — catalog v2 is
-  newer than your local copy» и т. п.
+  выбранная карточка отличается только толстой нейтральной рамкой. За онлайн-элементами закреплён
+  цвет `peg`: `ONLINE` — сплошная плашка цвета `peg` (в ленте превью и в памятке сайдбара),
+  `● SUBSCRIBED` — контур цвета `peg`, индикатор `CONNECTED` — тоже `peg`. `LOCAL` — наоборот,
+  неприметная надпись без плашки: фон как у фона (`background`), текст приглушённый. Статусы —
+  контурные плашки с символом: `↑ UPDATE AVAILABLE` и `SUBSCRIBED · MODIFIED` нейтральные,
+  `● SUBSCRIBED` — контур цвета `peg`. В сайдбаре памятка (`LOCAL` — only on this PC,
+  `ONLINE` — catalog & updates), а в деталях — одна короткая строка-пояснение: «Local file on
+  this PC — independent of the catalog», «Subscribed to catalog v1 — local copy is up to date»,
+  «Subscribed — catalog v2 is newer than your local copy» и т. п.
 - **Фильтр в My library.** Под чипами типов появляется строка `ORIGIN`: `ALL` — все локальные
   файлы (по умолчанию), `LOCAL ONLY` — только независимые файлы, `SUBSCRIBED` — только
   подписанные копии каталога. Рядом (и в Online) — переключатель `UPDATES`, если среди
@@ -567,7 +567,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.6.jar
+# → target/Logica-Sandbox-2.8.7.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -610,14 +610,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.8.6.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.8.7.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.8.6 `
+  --app-version 2.8.7 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.8.6.jar `
+  --main-jar Logica-Sandbox-2.8.7.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `
