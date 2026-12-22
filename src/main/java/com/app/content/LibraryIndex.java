@@ -3,6 +3,7 @@ package com.app.content;
 import com.app.circuit.CircuitDefinition;
 import com.app.circuit.CircuitLibrary;
 import com.app.core.MapManager;
+import com.app.graphics.DefaultTheme;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -231,6 +232,9 @@ public final class LibraryIndex {
             String name = dir.getFileName().toString();
             String lf = name.toLowerCase(Locale.ROOT);
             if (claimedPacks.contains(lf)) continue;
+            // Пустая/битая папка без colors.json не считается локальным паком.
+            if (!Files.isRegularFile(dir.resolve("colors.json"))) continue;
+            claimedPacks.add(lf);
             Map<String, String> colors = readColors(dir);
             List<String> sprites = scanSprites(dir);
             String author = colors.getOrDefault("author", "");
@@ -240,6 +244,22 @@ public final class LibraryIndex {
                     LibraryEntry.Status.LOCAL, false, dir, name,
                     dirSize(dir), 0, "",
                     null, null, colors, sprites));
+        }
+
+        // Встроенная тема Classic всегда доступна как локальный оригинальный текстурпак,
+        // но не создаёт файлов в data/texturepacks. Если локальный Classic скачан/подписан,
+        // его запись выше уже заняла это место.
+        if (!claimedPacks.contains(DefaultTheme.PACK_NAME.toLowerCase(Locale.ROOT))) {
+            Path builtInDir = ContentState.packsDir().resolve(DefaultTheme.PACK_NAME);
+            out.add(new LibraryEntry(
+                    null, ContentItem.Kind.TEXTUREPACK,
+                    localKey(ContentItem.Kind.TEXTUREPACK, DefaultTheme.PACK_NAME),
+                    DefaultTheme.PACK_NAME, DefaultTheme.PACK_NAME,
+                    "Original Classic theme bundled with the app", "Danila Khatuncev", Collections.emptyList(),
+                    LibraryEntry.Status.LOCAL, false, builtInDir, DefaultTheme.PACK_NAME,
+                    0, 0, "",
+                    null, null, DefaultTheme.colorsMap(),
+                    java.util.Arrays.asList(DefaultTheme.spriteNames()), true));
         }
 
         out.sort(ORDER);

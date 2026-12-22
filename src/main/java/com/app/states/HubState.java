@@ -19,6 +19,7 @@ import com.app.content.LibraryPreviewRenderer;
 import com.app.core.MapManager;
 import com.app.core.World;
 import com.app.graphics.ColorConfig;
+import com.app.graphics.DefaultTheme;
 import com.app.graphics.SpriteManager;
 import com.app.ui.CircuitLibraryDialog;
 import com.app.ui.ContextMenuPopup;
@@ -1616,7 +1617,7 @@ public class HubState implements State {
         body.setPadding(new Insets(11, 13, 11, 13));
 
         Label type = pill(e.kindLabel(), accent);
-        Label size = UiKit.label(sizeText(e.size), Color.web(colors.getGrid(), 0.68), 11, true);
+        Label size = UiKit.label(e.builtIn ? "BUILT-IN" : sizeText(e.size), Color.web(colors.getGrid(), 0.68), 11, true);
         HBox top = new HBox(6, type, UiKit.spacer(), size);
         top.setAlignment(Pos.CENTER_LEFT);
 
@@ -1752,7 +1753,9 @@ public class HubState implements State {
                 items.add(new ContextMenuPopup.Item("RESET TO REPOSITORY", () -> requestReset(e)));
                 items.add(new ContextMenuPopup.Item("UNSUBSCRIBE (KEEP FILE)", () -> unsubscribeEntry(e)));
             }
-            items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteEntry(e)));
+            if (!e.builtIn) {
+                items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteEntry(e)));
+            }
             if (items.size() == 1) items.add(ContextMenuPopup.Item.info("NO ACTIONS"));
         }
         if (AdminSession.isSignedIn() && e.item != null) {
@@ -1766,7 +1769,7 @@ public class HubState implements State {
                 startUnpublish(e);
             }));
         }
-        if (AdminSession.isSignedIn() && e.isLocal()) {
+        if (AdminSession.isSignedIn() && e.isLocal() && !e.builtIn) {
             items.add(new ContextMenuPopup.Item("", null, false));
             items.add(new ContextMenuPopup.Item("PUBLISH TO REPOSITORY...", () -> {
                 selectKey(e.key);
@@ -2271,6 +2274,9 @@ public class HubState implements State {
     }
 
     private String originNote(LibraryEntry e) {
+        if (e.builtIn) {
+            return "Built-in original theme \u2014 always available on this PC; no files in data/texturepacks.";
+        }
         if (e.item == null) {
             return "Local file on this PC \u2014 independent of the catalog.";
         }
@@ -2295,6 +2301,7 @@ public class HubState implements State {
             if (e.updated != null && !e.updated.isEmpty()) parts.add(e.updated);
         }
         if (e.status == LibraryEntry.Status.INSTALLED_MODIFIED || e.localModified) parts.add("changed locally");
+        if (e.builtIn) parts.add("built-in");
         return String.join("  \u00B7  ", parts);
     }
 
@@ -2341,11 +2348,13 @@ public class HubState implements State {
                 Tooltip.install(unsub, new Tooltip("Stop updates and keep the file as an independent local copy"));
                 extra.getChildren().add(unsub);
             }
-            boolean armed = e.key.equals(deleteArmedKey);
-            extra.getChildren().add(smallAction(armed ? "CONFIRM DELETE?" : "DELETE", armed, () -> confirmOrRunDelete(e)));
-            if (AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
-                extra.getChildren().add(smallAction(e.item != null ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY", false,
-                        () -> openPublishForm(e)));
+            if (!e.builtIn) {
+                boolean armed = e.key.equals(deleteArmedKey);
+                extra.getChildren().add(smallAction(armed ? "CONFIRM DELETE?" : "DELETE", armed, () -> confirmOrRunDelete(e)));
+                if (AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
+                    extra.getChildren().add(smallAction(e.item != null ? "PUBLISH UPDATE" : "PUBLISH TO REPOSITORY", false,
+                            () -> openPublishForm(e)));
+                }
             }
         }
         if (AdminSession.isSignedIn() && busyKey == null && catalogBusyKey == null) {
@@ -3334,6 +3343,11 @@ public class HubState implements State {
     }
 
     private String fileInfoText(LibraryEntry e) {
+        if (e.builtIn) {
+            String s = "Built-in theme \u2014 stored in the app, no files in data/texturepacks";
+            if (e.isActiveTexturepack(config.getCurrentTexturepack())) s += "  \u00B7  active";
+            return s;
+        }
         String size = sizeText(e.size);
         if (e.isLocal()) {
             String dir = e.kind == ContentItem.Kind.MAP ? "maps/"
@@ -3469,6 +3483,9 @@ public class HubState implements State {
             if (localSprite) {
                 Path file = dir.resolve(spr + ".png");
                 ContentPreviewLoader.requestSpriteFile(file, e.key + "|" + spr, img -> drawSpriteTile(tile, img, e, spr));
+            } else if (e.builtIn) {
+                int[] builtIn = DefaultTheme.sprite(spr);
+                if (builtIn != null) drawSpritePixels(tile, builtIn, DefaultTheme.SIZE, DefaultTheme.SIZE, e, spr);
             } else if (e.item != null) {
                 Image cached = ContentPreviewLoader.getSprite(e.item, spr);
                 if (cached != null) {
@@ -3505,6 +3522,17 @@ public class HubState implements State {
 
     private void drawSpriteTile(Canvas c, Image img, LibraryEntry e, String sprite) {
         if (img == null) return;
+        PixelReader pr = img.getPixelReader();
+        int iw = (int) img.getWidth(), ih = (int) img.getHeight();
+        if (pr == null || iw <= 0 || ih <= 0) return;
+        int[] px = new int[iw * ih];
+        for (int y = 0; y < ih; y++) {
+            for (int x = 0; x < iw; x++) px[y * iw + x] = pr.getArgb(x, y);
+        }
+        drawSpritePixels(c, px, iw, ih, e, sprite);
+    }
+
+    private void drawSpritePixels(Canvas c, int[] px, int iw, int ih, LibraryEntry e, String sprite) {
         GraphicsContext gc = c.getGraphicsContext2D();
         double size = c.getWidth();
         gc.clearRect(0, 0, size, size);
@@ -3513,28 +3541,27 @@ public class HubState implements State {
         Color tint = parseColor(e.packColors.get(sprite), grid);
         gc.setFill(pbg);
         gc.fillRect(0, 0, size, size);
-        PixelReader pr = img.getPixelReader();
-        int iw = (int) img.getWidth(), ih = (int) img.getHeight();
-        if (pr == null || iw <= 0 || ih <= 0) return;
-        double inset = 4, avail = size - inset * 2;
-        for (int y = 0; y < ih; y++) {
-            for (int x = 0; x < iw; x++) {
-                int argb = pr.getArgb(x, y);
-                int a = (argb >>> 24) & 255;
-                if (a < 16) continue;
-                int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
-                if (r > 248 && g > 248 && b > 248) continue;
-                Color col;
-                if (r < 40 && g < 40 && b < 40) col = tint;
-                else col = Color.rgb(r, g, b, a / 255.0);
-                int dx0 = (int) Math.round(inset + x * avail / iw);
-                int dx1 = (int) Math.round(inset + (x + 1) * avail / iw);
-                int dy0 = (int) Math.round(inset + y * avail / ih);
-                int dy1 = (int) Math.round(inset + (y + 1) * avail / ih);
-                if (dx1 <= dx0) dx1 = dx0 + 1;
-                if (dy1 <= dy0) dy1 = dy0 + 1;
-                gc.setFill(col);
-                gc.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0);
+        if (px != null && iw > 0 && ih > 0) {
+            double inset = 4, avail = size - inset * 2;
+            for (int y = 0; y < ih; y++) {
+                for (int x = 0; x < iw; x++) {
+                    int argb = px[y * iw + x];
+                    int a = (argb >>> 24) & 255;
+                    if (a < 16) continue;
+                    int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+                    if (r > 248 && g > 248 && b > 248) continue;
+                    Color col;
+                    if (r < 40 && g < 40 && b < 40) col = tint;
+                    else col = Color.rgb(r, g, b, a / 255.0);
+                    int dx0 = (int) Math.round(inset + x * avail / iw);
+                    int dx1 = (int) Math.round(inset + (x + 1) * avail / iw);
+                    int dy0 = (int) Math.round(inset + y * avail / ih);
+                    int dy1 = (int) Math.round(inset + (y + 1) * avail / ih);
+                    if (dx1 <= dx0) dx1 = dx0 + 1;
+                    if (dy1 <= dy0) dy1 = dy0 + 1;
+                    gc.setFill(col);
+                    gc.fillRect(dx0, dy0, dx1 - dx0, dy1 - dy0);
+                }
             }
         }
         gc.setStroke(Color.color(pgrid.getRed(), pgrid.getGreen(), pgrid.getBlue(), 0.45));
@@ -3768,7 +3795,7 @@ public class HubState implements State {
     }
 
     private void deleteEntry(LibraryEntry e) {
-        if (e == null || !e.isLocal() || busyKey != null || catalogBusyKey != null) return;
+        if (e == null || !e.isLocal() || e.builtIn || busyKey != null || catalogBusyKey != null) return;
         boolean ok;
         if (e.kind == ContentItem.Kind.MAP) {
             ok = MapManager.deleteMap(e.localStem());

@@ -58,4 +58,29 @@ public final class DefaultTheme {
         for (String n : NAMES) if (n.equals(name)) return true;
         return false;
     }
+
+    /** Имена встроенных спрайтов в порядке пака. */
+    public static String[] spriteNames() {
+        return NAMES.clone();
+    }
+
+    /** Палитра встроенной темы Classic (те же ключи, что в colors.json). */
+    public static java.util.Map<String, String> colorsMap() {
+        java.util.Map<String, String> m = new java.util.LinkedHashMap<>();
+        m.put("author", "Danila Khatuncev");
+        m.put("background", "#FFFFFF");
+        m.put("grid", "#303030");
+        m.put("signal_on", "#FFAA55");
+        m.put("arrow", "#000000");
+        m.put("getter", "#000000");
+        m.put("bridge", "#5522FF");
+        m.put("peg", "#55CC22");
+        m.put("power", "#FF2200");
+        m.put("not", "#BB22FF");
+        m.put("or", "#BB22FF");
+        m.put("and", "#BB22FF");
+        m.put("xor", "#BB22FF");
+        m.put("text", "#000000");
+        return m;
+    }
 }

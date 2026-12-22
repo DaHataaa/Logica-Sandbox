@@ -40,6 +40,8 @@ public final class LibraryEntry {
     public final List<String> tags;
     public final Status status;
     public final boolean localModified;     // локальный файл отличается от установленной версии из каталога
+    /** Встроенная тема Classic: есть в библиотеке всегда, но не занимает файлов в data/texturepacks. */
+    public final boolean builtIn;
 
     public final Path localPath;            // файл (карта/схема) или папка (текстурпак), либо null
     public final String localFile;          // имя файла или папки, либо ""
@@ -71,6 +73,31 @@ public final class LibraryEntry {
                         CircuitDefinition circuit,
                         Map<String, String> packColors,
                         List<String> packSprites) {
+        this(item, kind, key, title, name, description, author, tags, status, localModified,
+                localPath, localFile, size, version, updated, mapStats, circuit, packColors, packSprites, false);
+    }
+
+    public LibraryEntry(ContentItem item,
+                        ContentItem.Kind kind,
+                        String key,
+                        String title,
+                        String name,
+                        String description,
+                        String author,
+                        List<String> tags,
+                        Status status,
+                        boolean localModified,
+                        Path localPath,
+                        String localFile,
+                        long size,
+                        int version,
+                        String updated,
+                        MapManager.MapStats mapStats,
+                        CircuitDefinition circuit,
+                        Map<String, String> packColors,
+                        List<String> packSprites,
+                        boolean builtIn) {
+        this.builtIn = builtIn;
         this.item = item;
         this.kind = kind;
         this.key = key;
