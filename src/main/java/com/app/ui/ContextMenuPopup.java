@@ -161,7 +161,14 @@ public class ContextMenuPopup {
             });
             row.setOnMouseReleased(e -> {
                 if (e.getButton() != MouseButton.PRIMARY) return;
+                boolean wasPressed = pressed[0];
                 pressed[0] = false;
+                // Клик должен начинаться на этой строке: отпускание кнопки, зажатой в другом месте,
+                // не должно запускать действие или вооружать подтверждение.
+                if (!wasPressed) {
+                    update.run();
+                    return;
+                }
                 if (item.confirmText != null && !armed[0]) {
                     armed[0] = true;
                     update.run();
@@ -211,7 +218,9 @@ public class ContextMenuPopup {
             case HOVER:
                 return "-fx-background-color: " + colors.getSignalOn() + "; -fx-background-radius: 5;";
             case PRESSED:
-                return "-fx-background-color: " + colors.getPower() + "; -fx-background-radius: 5;";
+                return "-fx-background-color: "
+                        + UiKit.toHex(Color.web(colors.getSignalOn()).interpolate(Color.web(colors.getBackground()), 0.22))
+                        + "; -fx-background-radius: 5;";
             case DANGER_HOVER:
             case ARMED:
                 return "-fx-background-color: " + colors.getPower() + "; -fx-background-radius: 5;";
@@ -231,6 +240,8 @@ public class ContextMenuPopup {
                 fg = UiKit.contrastOn(signal);
                 break;
             case PRESSED:
+                fg = UiKit.contrastOn(signal.interpolate(bg, 0.22));
+                break;
             case DANGER_HOVER:
             case ARMED:
                 fg = UiKit.contrastOn(power);

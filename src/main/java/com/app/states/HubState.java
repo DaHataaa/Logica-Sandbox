@@ -31,8 +31,14 @@ import com.app.ui.UiKit;
 import com.app.ui.UpdateDialog;
 import com.app.update.UpdateInfo;
 import com.app.update.UpdateService;
+import javafx.animation.Interpolator;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
 import javafx.animation.PauseTransition;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
+import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
@@ -892,7 +898,12 @@ public class HubState implements State {
         String bgCol = active ? UiKit.toHex(accent)
                 : (hover ? UiKit.toHex(soft(accent, 0.88)) : "transparent");
         String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(grid);
-        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, hover ? 0.55 : 0.34);
+        // Если цвет типа совпадает с фоном (TEXTURE PACK -> background), активный чип всё равно
+        // должен читаться как выбранный: даём ему тонкий контур цвета сетки.
+        boolean lowContrastActive = active && UiKit.contrast(accent, bg) < 1.15;
+        String border = active
+                ? (lowContrastActive ? UiKit.rgba(grid, 0.55) : UiKit.toHex(accent))
+                : UiKit.rgba(accent, hover ? 0.55 : 0.34);
         b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 12px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
                 + "-fx-background-radius: 15; -fx-border-radius: 15; -fx-border-width: 1.3;"
@@ -1471,12 +1482,12 @@ public class HubState implements State {
         card.getProperties().put("accent", accent);
         applyCardStyle(card, isSel, false);
 
-        card.setOnMouseEntered(ev -> applyCardStyle(card, e.key.equals(selectedKey), true));
-        card.setOnMouseExited(ev -> applyCardStyle(card, e.key.equals(selectedKey), false));
+        card.setOnMouseEntered(ev -> applyCardStyleAnimated(card, e.key.equals(selectedKey), true));
+        card.setOnMouseExited(ev -> applyCardStyleAnimated(card, e.key.equals(selectedKey), false));
         card.setOnMousePressed(ev -> {
             if (ev.getButton() == MouseButton.PRIMARY && !publishBusy) applyCardPressedStyle(card);
         });
-        card.setOnMouseReleased(ev -> applyCardStyle(card, e.key.equals(selectedKey), card.isHover()));
+        card.setOnMouseReleased(ev -> applyCardStyleAnimated(card, e.key.equals(selectedKey), card.isHover()));
         card.setOnMouseClicked(ev -> {
             if (ev.getButton() == MouseButton.PRIMARY) {
                 if (publishBusy) {
@@ -1575,32 +1586,91 @@ public class HubState implements State {
      * используя цвет типа (иначе selection путался бы с CIRCUIT/TEXTURE PACK).
      */
     private void applyCardStyle(VBox card, boolean sel, boolean hover) {
+        Object tlProp = card.getProperties().get("card.timeline");
+        if (tlProp instanceof Timeline) ((Timeline) tlProp).stop();
+        card.getProperties().remove("card.timeline");
+        CardColors c = cardTargetColors(card, sel, hover, false);
+        renderCardColors(card, c.border, c.fill);
+    }
+
+    /** То же, но с коротким плавным переходом рамки/фона для hover/press. */
+    private void applyCardStyleAnimated(VBox card, boolean sel, boolean hover) {
+        CardColors c = cardTargetColors(card, sel, hover, false);
+        animateCardColors(card, c.border, c.fill, 130);
+    }
+
+    private void applyCardPressedStyle(VBox card) {
+        CardColors c = cardTargetColors(card, false, false, true);
+        animateCardColors(card, c.border, c.fill, 80);
+    }
+
+    private static final class CardColors {
+        final Color border;
+        final Color fill;
+
+        CardColors(Color border, Color fill) {
+            this.border = border;
+            this.fill = fill;
+        }
+    }
+
+    private CardColors cardTargetColors(VBox card, boolean sel, boolean hover, boolean pressed) {
         Object accProp = card.getProperties().get("accent");
         Color accent = accProp instanceof Color ? (Color) accProp : signal;
         // Толщина рамки всегда одинаковая: hover/selection меняют только цвет, поэтому
         // содержимое карточки не сдвигается и превью не выезжает за её пределы.
-        String border;
-        String fill;
-        if (sel) {
-            border = UiKit.toHex(grid);
-            fill = UiKit.toHex(soft(accent, 0.92));
-        } else if (hover) {
-            border = UiKit.rgba(grid, 0.62);
-            fill = UiKit.toHex(soft(accent, 0.90));
-        } else {
-            border = UiKit.rgba(grid, 0.24);
-            fill = UiKit.toHex(soft(accent, 0.92));
+        if (pressed) {
+            return new CardColors(grid, soft(accent, 0.86));
         }
-        card.setStyle("-fx-background-color: " + fill + ";"
-                + "-fx-border-color: " + border + "; -fx-border-width: 2.5;"
-                + "-fx-border-radius: 10; -fx-background-radius: 10; -fx-cursor: hand;");
+        if (sel) {
+            return new CardColors(grid, soft(accent, 0.92));
+        }
+        if (hover) {
+            return new CardColors(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.62), soft(accent, 0.90));
+        }
+        return new CardColors(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.24), soft(accent, 0.92));
     }
 
-    private void applyCardPressedStyle(VBox card) {
-        Object accProp = card.getProperties().get("accent");
-        Color accent = accProp instanceof Color ? (Color) accProp : signal;
-        card.setStyle("-fx-background-color: " + UiKit.toHex(soft(accent, 0.86)) + ";"
-                + "-fx-border-color: " + UiKit.toHex(grid) + "; -fx-border-width: 2.5;"
+    private void animateCardColors(VBox card, Color targetBorder, Color targetFill, double durationMs) {
+        Object tlProp = card.getProperties().get("card.timeline");
+        if (tlProp instanceof Timeline) ((Timeline) tlProp).stop();
+        card.getProperties().remove("card.timeline");
+        Object cb = card.getProperties().get("card.border");
+        Object cf = card.getProperties().get("card.fill");
+        Color fromBorder = cb instanceof Color ? (Color) cb : targetBorder;
+        Color fromFill = cf instanceof Color ? (Color) cf : targetFill;
+        boolean same = sameCardColor(fromBorder, targetBorder) && sameCardColor(fromFill, targetFill);
+        if (same) {
+            renderCardColors(card, targetBorder, targetFill);
+            return;
+        }
+        DoubleProperty progress = new SimpleDoubleProperty(0);
+        progress.addListener((o, a, v) -> {
+            double t = v.doubleValue();
+            renderCardColors(card, fromBorder.interpolate(targetBorder, t), fromFill.interpolate(targetFill, t));
+        });
+        Timeline tl = new Timeline(new KeyFrame(Duration.millis(durationMs),
+                new KeyValue(progress, 1.0, Interpolator.EASE_OUT)));
+        tl.setOnFinished(e -> {
+            card.getProperties().remove("card.timeline");
+            renderCardColors(card, targetBorder, targetFill);
+        });
+        card.getProperties().put("card.timeline", tl);
+        tl.play();
+    }
+
+    private static boolean sameCardColor(Color a, Color b) {
+        return Math.abs(a.getRed() - b.getRed()) < 0.002 && Math.abs(a.getGreen() - b.getGreen()) < 0.002
+                && Math.abs(a.getBlue() - b.getBlue()) < 0.002 && Math.abs(a.getOpacity() - b.getOpacity()) < 0.002;
+    }
+
+    private void renderCardColors(VBox card, Color border, Color fill) {
+        card.getProperties().put("card.border", border);
+        card.getProperties().put("card.fill", fill);
+        String borderCss = border.getOpacity() >= 0.999 ? UiKit.toHex(border)
+                : UiKit.rgba(border, border.getOpacity());
+        card.setStyle("-fx-background-color: " + UiKit.toHex(fill) + ";"
+                + "-fx-border-color: " + borderCss + "; -fx-border-width: 2.5;"
                 + "-fx-border-radius: 10; -fx-background-radius: 10; -fx-cursor: hand;");
     }
 
@@ -4586,29 +4656,30 @@ public class HubState implements State {
     }
 
     private void styleToggle(Button toggle, boolean on, boolean pressed, boolean hover) {
-        String tbg;
-        String fg;
-        String border;
+        Color bgColor = bg;
+        Color borderColor;
+        boolean filled = on;
         if (pressed) {
-            tbg = colors.getPower();
-            fg = colors.getBackground();
-            border = colors.getPower();
+            bgColor = on ? signal.interpolate(bg, 0.22) : soft(grid, 0.86);
+            borderColor = on ? signal : grid;
+            filled = true;
         } else if (hover) {
-            tbg = on ? colors.getSignalOn() : colors.getBackground();
-            fg = on ? colors.getBackground() : colors.getGrid();
-            border = on ? colors.getSignalOn() : colors.getGrid();
+            bgColor = on ? signal : bg;
+            borderColor = on ? signal : grid;
+            filled = on;
         } else if (on) {
-            tbg = colors.getSignalOn();
-            fg = colors.getBackground();
-            border = colors.getSignalOn();
+            bgColor = signal;
+            borderColor = signal;
         } else {
-            tbg = colors.getBackground();
-            fg = UiKit.rgba(Color.web(colors.getGrid()), 0.65);
-            border = UiKit.rgba(Color.web(colors.getGrid()), 0.5);
+            borderColor = Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.5);
+            filled = false;
         }
+        Color fgColor = filled ? UiKit.contrastOn(bgColor) : UiKit.readableOn(bg, grid, 4.6);
+        String tbg = UiKit.toHex(bgColor);
+        String border = filled || pressed ? UiKit.toHex(borderColor) : UiKit.rgba(borderColor, borderColor.getOpacity());
         toggle.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 13px; -fx-font-weight: bold;"
                 + "-fx-background-color: " + tbg + ";"
-                + "-fx-text-fill: " + fg + ";"
+                + "-fx-text-fill: " + UiKit.toHex(fgColor) + ";"
                 + "-fx-background-radius: 4; -fx-border-radius: 4;"
                 + "-fx-border-width: 2; -fx-border-color: " + border + ";"
                 + "-fx-padding: 5 16 5 16; -fx-min-width: 82; -fx-pref-height: 32;"
@@ -4722,11 +4793,11 @@ public class HubState implements State {
     private void applySliderThumbState(Slider slider, boolean hover, boolean pressed) {
         Node thumb = slider.lookup(".thumb");
         if (thumb == null) return;
-        Color fill = pressed ? Color.web(colors.getPower())
-                : hover ? Color.web(colors.getSignalOn()) : Color.web(colors.getSignalOn());
-        double pad = pressed ? 8 : hover ? 8 : 7;
+        // Размер/отступ бегунка постоянны: hover и нажатие меняют только цвет, без дрожания на 1 px.
+        Color fill = pressed ? signal.interpolate(bg, 0.30)
+                : hover ? signal.interpolate(bg, 0.14) : signal;
         thumb.setStyle("-fx-background-color: " + UiKit.toHex(fill) + ";"
-                + "-fx-background-radius: 50%; -fx-padding: " + pad + ";");
+                + "-fx-background-radius: 50%; -fx-padding: 8;");
     }
 
     // ============================================================

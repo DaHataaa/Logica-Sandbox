@@ -3,6 +3,12 @@ package com.app.ui;
 import com.app.audio.AudioManager;
 import com.app.graphics.ColorConfig;
 import com.app.graphics.SpriteManager;
+import javafx.animation.Interpolator;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
+import javafx.animation.Timeline;
+import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
@@ -20,6 +26,7 @@ import javafx.scene.paint.Color;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.Window;
+import javafx.util.Duration;
 
 import java.util.function.UnaryOperator;
 
@@ -96,14 +103,14 @@ public final class UiKit {
         b.getProperties().put("uk.fontSize", fontSize);
         b.getProperties().put("uk.height", height);
         b.getProperties().put("uk.compact", compact);
-        applyButton(b, colors, kind, ButtonState.NORMAL);
-        b.setOnMouseEntered(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.HOVER); });
-        b.setOnMouseExited(e -> applyButton(b, colors, kind, ButtonState.NORMAL));
-        b.setOnMousePressed(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.PRESSED); });
+        applyButton(b, colors, kind, ButtonState.NORMAL, false);
+        b.setOnMouseEntered(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.HOVER, true); });
+        b.setOnMouseExited(e -> applyButton(b, colors, kind, ButtonState.NORMAL, !b.isDisabled()));
+        b.setOnMousePressed(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.PRESSED, true); });
         b.setOnMouseReleased(e -> {
-            if (!b.isDisabled()) applyButton(b, colors, kind, b.isHover() ? ButtonState.HOVER : ButtonState.NORMAL);
+            if (!b.isDisabled()) applyButton(b, colors, kind, b.isHover() ? ButtonState.HOVER : ButtonState.NORMAL, true);
         });
-        b.disabledProperty().addListener((o, was, now) -> applyButton(b, colors, kind, ButtonState.NORMAL));
+        b.disabledProperty().addListener((o, was, now) -> applyButton(b, colors, kind, ButtonState.NORMAL, false));
         return b;
     }
 
@@ -115,41 +122,110 @@ public final class UiKit {
 
     private enum ButtonState { NORMAL, HOVER, PRESSED }
 
-    private static void applyButton(Button b, ColorConfig colors, ButtonKind kind, ButtonState st) {
-        String bg;
-        String border;
+    /** Готовая палитра одного состояния кнопки: фон, контрастный текст, цвет и прозрачность рамки. */
+    private static final class ButtonLook {
+        final Color bg;
+        final Color fg;
+        final Color border;
+        final double borderAlpha;
+
+        ButtonLook(Color bg, Color fg, Color border, double borderAlpha) {
+            this.bg = bg;
+            this.fg = fg;
+            this.border = border;
+            this.borderAlpha = borderAlpha;
+        }
+
+        static ButtonLook lerp(ButtonLook a, ButtonLook b, double t) {
+            return new ButtonLook(
+                    a.bg.interpolate(b.bg, t),
+                    a.fg.interpolate(b.fg, t),
+                    a.border.interpolate(b.border, t),
+                    a.borderAlpha + (b.borderAlpha - a.borderAlpha) * t);
+        }
+
+        boolean sameAs(ButtonLook o) {
+            return sameColor(bg, o.bg) && sameColor(fg, o.fg) && sameColor(border, o.border)
+                    && Math.abs(borderAlpha - o.borderAlpha) < 0.002;
+        }
+
+        private static boolean sameColor(Color a, Color b) {
+            return Math.abs(a.getRed() - b.getRed()) < 0.002 && Math.abs(a.getGreen() - b.getGreen()) < 0.002
+                    && Math.abs(a.getBlue() - b.getBlue()) < 0.002 && Math.abs(a.getOpacity() - b.getOpacity()) < 0.002;
+        }
+    }
+
+    private static ButtonLook lookFor(ColorConfig colors, ButtonKind kind, ButtonState st) {
+        Color bg = Color.web(colors.getBackground());
+        Color grid = Color.web(colors.getGrid());
+        Color signal = Color.web(colors.getSignalOn());
+        Color power = Color.web(colors.getPower());
+        Color bridge = Color.web(colors.getBridge());
         Color bgColor;
+        Color borderColor;
+        double borderAlpha = 1.0;
         if (kind == ButtonKind.PRIMARY) {
-            border = "transparent";
+            borderColor = bg;
+            borderAlpha = 0.0;
             switch (st) {
-                case HOVER -> bgColor = Color.web(colors.getSignalOn());
-                case PRESSED -> bgColor = Color.web(colors.getPower());
-                default -> bgColor = Color.web(colors.getBridge());
+                case HOVER -> bgColor = signal;
+                // Нажатие — мягкое затемнение/приглушение основной заливки, без красной вспышки power.
+                case PRESSED -> bgColor = bridge.interpolate(bg, 0.20);
+                default -> bgColor = bridge;
             }
-            bg = "rgba(" + Math.round(bgColor.getRed() * 255) + "," + Math.round(bgColor.getGreen() * 255)
-                    + "," + Math.round(bgColor.getBlue() * 255) + "," + bgColor.getOpacity() + ")";
         } else if (kind == ButtonKind.DANGER) {
             switch (st) {
-                case HOVER -> { bgColor = Color.web(colors.getPower()); border = colors.getPower(); }
-                case PRESSED -> { bgColor = Color.web(colors.getPower()).interpolate(Color.BLACK, 0.22); border = colors.getPower(); }
-                default -> { bgColor = Color.web(colors.getBackground()); border = colors.getPower(); }
+                case HOVER -> { bgColor = power; borderColor = power; }
+                case PRESSED -> { bgColor = power.interpolate(bg, 0.22); borderColor = power; }
+                default -> { bgColor = bg; borderColor = power; }
             }
-            bg = "rgba(" + Math.round(bgColor.getRed() * 255) + "," + Math.round(bgColor.getGreen() * 255)
-                    + "," + Math.round(bgColor.getBlue() * 255) + "," + bgColor.getOpacity() + ")";
         } else {
             switch (st) {
-                case HOVER -> { bgColor = Color.web(colors.getGrid()); border = colors.getGrid(); }
-                case PRESSED -> { bgColor = Color.web(colors.getPower()); border = colors.getPower(); }
-                default -> { bgColor = Color.web(colors.getBackground()); border = colors.getGrid(); }
+                case HOVER -> { bgColor = grid; borderColor = grid; }
+                case PRESSED -> { bgColor = grid.interpolate(bg, 0.20); borderColor = grid; }
+                default -> { bgColor = bg; borderColor = grid; }
             }
-            bg = "rgba(" + Math.round(bgColor.getRed() * 255) + "," + Math.round(bgColor.getGreen() * 255)
-                    + "," + Math.round(bgColor.getBlue() * 255) + "," + bgColor.getOpacity() + ")";
         }
-        // Текст на заливке всегда контрастный (в тёмных паках вроде Neon фон-текст не читается на bridge/power).
-        Color preferred = kind != ButtonKind.PRIMARY && st == ButtonState.NORMAL
-                ? Color.web(colors.getGrid()) : Color.web(colors.getBackground());
+        // Текст на заливке всегда контрастный (в тёмных паках вроде Neon фон-текст не читается на bridge).
+        Color preferred = kind != ButtonKind.PRIMARY && st == ButtonState.NORMAL ? grid : bg;
         Color fgColor = readableOn(bgColor, preferred, 4.6);
-        String fg = toHex(fgColor);
+        return new ButtonLook(bgColor, fgColor, borderColor, borderAlpha);
+    }
+
+    private static void applyButton(Button b, ColorConfig colors, ButtonKind kind, ButtonState st, boolean animate) {
+        ButtonLook target = lookFor(colors, kind, st);
+        Object tlProp = b.getProperties().get("uk.timeline");
+        if (tlProp instanceof Timeline) ((Timeline) tlProp).stop();
+        b.getProperties().remove("uk.timeline");
+        Object curProp = b.getProperties().get("uk.look");
+        ButtonLook current = curProp instanceof ButtonLook ? (ButtonLook) curProp : null;
+        if (!animate || current == null || current.sameAs(target)) {
+            b.getProperties().put("uk.look", target);
+            renderButton(b, target);
+            return;
+        }
+        final ButtonLook from = current;
+        DoubleProperty progress = new SimpleDoubleProperty(0);
+        progress.addListener((o, a, v) -> {
+            ButtonLook cur = ButtonLook.lerp(from, target, v.doubleValue());
+            b.getProperties().put("uk.look", cur);
+            renderButton(b, cur);
+        });
+        Timeline tl = new Timeline(new KeyFrame(Duration.millis(105), new KeyValue(progress, 1.0, Interpolator.EASE_OUT)));
+        tl.setOnFinished(e -> {
+            b.getProperties().remove("uk.timeline");
+            b.getProperties().put("uk.look", target);
+            renderButton(b, target);
+        });
+        b.getProperties().put("uk.timeline", tl);
+        tl.play();
+    }
+
+    private static void renderButton(Button b, ButtonLook look) {
+        String border = look.borderAlpha <= 0.001 ? "transparent"
+                : rgba(look.border, look.border.getOpacity() * look.borderAlpha);
+        String bg = rgba(look.bg, look.bg.getOpacity());
+        String fg = toHex(look.fg);
         Object fsProp = b.getProperties().get("uk.fontSize");
         Object hProp = b.getProperties().get("uk.height");
         Object cProp = b.getProperties().get("uk.compact");

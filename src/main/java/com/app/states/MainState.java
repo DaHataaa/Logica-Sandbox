@@ -118,8 +118,12 @@ public class MainState implements State {
     // Всплывающее подтверждение сохранения карты (Ctrl+S) внизу экрана.
     private String saveToastText = null;
     private boolean saveToastError = false;
+    private long saveToastStartNanos = 0L;
     private long saveToastUntilNanos = 0L;
+    private boolean saveToastCleared = true;
     private static final long SAVE_TOAST_DURATION_NANOS = 2_500_000_000L;
+    private static final long SAVE_TOAST_APPEAR_NANOS = 140_000_000L;
+    private static final long SAVE_TOAST_FADE_NANOS = 350_000_000L;
     private volatile boolean stateExited = false;
 
     // === Countdown перед запуском скрипта ===
@@ -1579,9 +1583,12 @@ public class MainState implements State {
 
     /** Показывает заметное подтверждение сохранения внизу экрана на пару секунд. */
     private void showSaveToast(boolean ok) {
+        long now = System.nanoTime();
         saveToastText = ok ? "MAP SAVED" : "SAVE FAILED";
         saveToastError = !ok;
-        saveToastUntilNanos = System.nanoTime() + SAVE_TOAST_DURATION_NANOS;
+        saveToastCleared = false;
+        saveToastStartNanos = now;
+        saveToastUntilNanos = now + SAVE_TOAST_DURATION_NANOS;
         requestRender();
     }
 
@@ -1603,6 +1610,9 @@ public class MainState implements State {
         fastCompiling.clear();
         fastToastText = null;
         saveToastText = null;
+        saveToastCleared = true;
+        saveToastStartNanos = 0L;
+        saveToastUntilNanos = 0L;
 
         previewMode = Selection.hasClipboard();
         if (previewMode) {
@@ -1623,6 +1633,9 @@ public class MainState implements State {
         fastCompiling.clear();
         fastToastText = null;
         saveToastText = null;
+        saveToastCleared = true;
+        saveToastStartNanos = 0L;
+        saveToastUntilNanos = 0L;
         cancelScriptCountdown(true);
         simulationEngine.forceStop();
 
@@ -1658,7 +1671,17 @@ public class MainState implements State {
         }
         lastFrameNanos = now;
 
-        // Инерция зума/панорама меняют камеру вне обработчиков ввода — просим кадр сразу
+        // Пока плашка сохранения видна, она плавно появляется и гаснет — нужен кадр каждый тик.
+        // После исчезновения просим ещё один кадр, чтобы стереть её с холста.
+        if (saveToastText != null) {
+            if (now < saveToastUntilNanos) {
+                needsRender = true;
+            } else if (!saveToastCleared) {
+                saveToastCleared = true;
+                needsRender = true;
+            }
+        }
+        // Плавный зум/панорама меняют камеру вне обработчиков ввода — просим кадр сразу
         double camX = camera.getX(), camY = camera.getY(), camZoom = camera.getZoom();
         if (!cameraStateInit || camX != lastCamX || camY != lastCamY || camZoom != lastCamZoom) {
             cameraStateInit = true;
@@ -2148,8 +2171,15 @@ public class MainState implements State {
         double cw = renderer.getCanvas().getWidth();
         double ch = renderer.getCanvas().getHeight();
         if (cw <= 0 || ch <= 0) return;
+        double elapsed = Math.max(0.0, (double) (now - saveToastStartNanos));
+        double appear = Math.min(1.0, elapsed / SAVE_TOAST_APPEAR_NANOS);
+        double appearEase = 1.0 - Math.pow(1.0 - appear, 3.0);
         double remain = saveToastUntilNanos - now;
-        double alpha = Math.min(1.0, remain / 350_000_000.0);
+        double fade = Math.max(0.0, Math.min(1.0, remain / SAVE_TOAST_FADE_NANOS));
+        double alpha = Math.min(appearEase, fade);
+        if (alpha <= 0.001) return;
+        // Лёгкий подъём снизу при появлении (8 px) — минималистично и не мешает полю карты.
+        double rise = (1.0 - appearEase) * 8.0;
         ColorConfig colors = SpriteManager.getInstance().getColors();
         Color accent = saveToastError ? Color.web(colors.getPower()) : Color.web(colors.getSignalOn());
         String text = saveToastText;
@@ -2159,7 +2189,7 @@ public class MainState implements State {
             double tw = text.length() * 9.2 + 38.0;
             double th = 40.0;
             double x = Math.max(10.0, (cw - tw) / 2.0);
-            double y = Math.max(24.0, ch - 72.0);
+            double y = Math.max(24.0, ch - 72.0) + rise;
             gc.setGlobalAlpha(alpha);
             gc.setFill(Color.color(0, 0, 0, 0.28));
             gc.fillRoundRect(x + 2, y + 3, tw, th, 10, 10);
@@ -3212,7 +3242,14 @@ public class MainState implements State {
         if (deltaY == 0) return;
 
         double factor = deltaY > 0 ? 1.1 : 0.9;
-        camera.zoom(factor, event.getSceneX(), event.getSceneY());
+        // Якорь зума — именно координаты холста (сцена может быть смещена сайдбаром/палитрой).
+        Point2D cp = getCanvasCoordinates(event.getSceneX(), event.getSceneY());
+        double ax = cp.getX(), ay = cp.getY();
+        if (ax < 0 || ay < 0 || ax > renderer.getCanvas().getWidth() || ay > renderer.getCanvas().getHeight()) {
+            ax = renderer.getCanvas().getWidth() / 2.0;
+            ay = renderer.getCanvas().getHeight() / 2.0;
+        }
+        camera.zoom(factor, ax, ay);
         requestRender();
     }
 

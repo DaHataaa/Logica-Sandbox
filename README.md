@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.8.8.zip`.
+2. Распакуй `Logica-Sandbox-2.8.9.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и базовые
@@ -62,7 +62,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.8.jar
+# → target/Logica-Sandbox-2.8.9.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -92,7 +92,7 @@ mvn javafx:run
 | Выбрать блок | `1`–`0` или палитра справа |
 | Направление блока | `W` `A` `S` `D` |
 | Поставить / удалить | `LMC` или `F` / `R` |
-| Панорама / зум | `RMC+drag` / колесо, `-` `+` |
+| Панорама / зум | `RMC+drag` / колесо, `-` `+` (плавный зум с короткой анимацией) |
 | Слой вверх / вниз | `T` / `G` |
 | Курсор с клавиатуры | Стрелки |
 | Выделение | `E` + перетаскивание |
@@ -277,7 +277,14 @@ flowchart LR
   `tickListeners` или debug-профилирование, состояние мира синхронизируется, и приложение
   продолжает работать на Java-ядре.
 - **Рендер** — программный `int[]` framebuffer, кэш тайлов клеток, кэш превью схем, один `drawImage`
-  на кадр, целочисленный зум без щелей и ограниченные LRU-кэши.
+  на кадр, целочисленная сетка без щелей и ограниченные LRU-кэши. Зум при этом плавный: колесо,
+  `-`/`+` и кнопки анимируют переход между размерами клетки по easing за 100–220 мс (шаги по целым
+  пикселям, якорь — курсор/клавиатурный курсор), поэтому масштаб меняется мягко, а не прыжком.
+- **Минималистичные анимации интерфейса** — карточки библиотеки и кнопки плавно интерполируют
+  цвета рамки/фона/текста при наведении и нажатии (без изменения размеров и сдвига содержимого),
+  плашка сохранения `MAP SAVED` мягко появляется снизу и гаснет. Толщина рамок у карточек, строк
+  списков, палитры блоков и карточек слоёв постоянна во всех состояниях — hover/press/selection
+  меняют только цвет.
 - **Нативная библиотека** лежит ресурсом в jar (`/native/windows-x64/logiccore.dll`,
   `/native/linux-x64/liblogiccore.so`), извлекается в `data/native/` и загружается через `System.load`.
 
@@ -557,7 +564,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.8.jar
+# → target/Logica-Sandbox-2.8.9.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -600,14 +607,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.8.8.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.8.9.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.8.8 `
+  --app-version 2.8.9 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.8.8.jar `
+  --main-jar Logica-Sandbox-2.8.9.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `

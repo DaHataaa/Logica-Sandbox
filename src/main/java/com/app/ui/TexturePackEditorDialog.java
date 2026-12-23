@@ -448,21 +448,20 @@ public final class TexturePackEditorDialog {
         }
 
         private String rowStyle(boolean selected, boolean hover) {
+            // Одинаковая толщина рамки во всех состояниях — выбор и hover не сдвигают строку.
+            final String width = "-fx-border-width: 1.5; -fx-border-radius: 7; -fx-background-radius: 7;";
             if (selected) {
                 Color fill = signal.interpolate(bg, 0.84);
                 return "-fx-background-color: " + UiKit.toHex(fill) + ";"
-                        + "-fx-border-color: " + UiKit.toHex(signal) + "; -fx-border-width: 1.6;"
-                        + "-fx-border-radius: 7; -fx-background-radius: 7;";
+                        + "-fx-border-color: " + UiKit.toHex(signal) + "; " + width;
             }
             if (hover) {
                 Color fill = ink.interpolate(bg, 0.91);
                 return "-fx-background-color: " + UiKit.toHex(fill) + ";"
-                        + "-fx-border-color: " + UiKit.rgba(ink, 0.30) + "; -fx-border-width: 1.2;"
-                        + "-fx-border-radius: 7; -fx-background-radius: 7;";
+                        + "-fx-border-color: " + UiKit.rgba(ink, 0.30) + "; " + width;
             }
             return "-fx-background-color: transparent;"
-                    + "-fx-border-color: transparent; -fx-border-width: 1.2;"
-                    + "-fx-border-radius: 7; -fx-background-radius: 7;";
+                    + "-fx-border-color: transparent; " + width;
         }
 
         private Color softColor() {

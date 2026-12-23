@@ -963,8 +963,8 @@ public class CircuitLibraryDialog {
         });
         row.setOnMousePressed(e -> {
             if (e.getButton() == MouseButton.PRIMARY) {
-                row.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getPower()).interpolate(Color.web(colors.getBackground()), 0.86)) + ";"
-                        + "-fx-border-color: " + colors.getPower() + "; -fx-border-width: 2;"
+                row.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getSignalOn()).interpolate(Color.web(colors.getBackground()), 0.80)) + ";"
+                        + "-fx-border-color: " + colors.getSignalOn() + "; -fx-border-width: 2.0;"
                         + "-fx-border-radius: 7; -fx-background-radius: 7;");
             }
         });
@@ -1043,7 +1043,8 @@ public class CircuitLibraryDialog {
         String bg = UiKit.toHex(Color.web(colors.getBackground()).interpolate(Color.web(colors.getGrid()),
                 selected ? 0.045 : hover ? 0.06 : 0.03));
         String border = selected ? colors.getSignalOn() : hover ? colors.getGrid() : "transparent";
-        double bw = selected ? 2.5 : 1.5;
+        // Постоянная толщина рамки: выбор/наведение/нажатие меняют только цвет, без сдвига контента.
+        final double bw = 2.0;
         row.setStyle("-fx-background-color: " + bg + ";"
                 + "-fx-border-color: " + border + "; -fx-border-width: " + bw + ";"
                 + "-fx-border-radius: 7; -fx-background-radius: 7;");
@@ -1403,16 +1404,14 @@ public class CircuitLibraryDialog {
         boolean isMain = index == 0;
         boolean hovered = index == hoverLayerIndex;
         String border;
-        double bw;
+        // Толщина рамки постоянна: наведение меняет только цвет, карточка слоя не прыгает.
+        final double bw = 2.0;
         if (hovered) {
             border = colors.getBridge();
-            bw = 2.5;
         } else if (isMain) {
             border = colors.getSignalOn();
-            bw = 2.0;
         } else {
             border = ld.included ? colors.getGrid() : UiKit.rgba(Color.web(colors.getGrid()), 0.45);
-            bw = 1.5;
         }
         card.setStyle("-fx-background-color: " + colors.getBackground() + ";"
                 + "-fx-border-color: " + border + "; -fx-border-width: " + bw + ";"

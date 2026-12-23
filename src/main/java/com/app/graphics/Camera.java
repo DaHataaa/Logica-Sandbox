@@ -17,20 +17,21 @@ public class Camera {
     private final int maxCellScreen;
     private final int baseCellSize;
 
-    // Для инерции зума
+    // Плавный зум: камера едет к целевому размеру клетки по easing за несколько кадров.
+    // Клетка на экране по-прежнему целое число пикселей — спрайты и сетка не «плывут» и не дают щелей,
+    // но переход между размерами клетки ощущается плавным, а не мгновенным прыжком.
     private double targetZoom;
-    private double velocityZoom = 0;
-    private AnimationTimer inertiaTimer;
-    private static final double ZOOM_FRICTION = 0.7;
-    private static final double MIN_ZOOM_VELOCITY = 0.0003;
+    private boolean zoomAnimating;
+    private double zoomAnimFrom;
+    private double zoomAnimStartNanos;
+    private double zoomAnimDurationNanos;
+    private double zoomAnchorX;
+    private double zoomAnchorY;
+    private AnimationTimer zoomTimer;
 
-    // Сила импульса от одного шага зума
-    private static final double WHEEL_IMPULSE = 0.08;
-    private static final double BUTTON_IMPULSE = 0.08;
-
-    // Точка зума
-    private double lastMouseScreenX = 0;
-    private double lastMouseScreenY = 0;
+    private static final double ZOOM_BASE_DURATION_MS = 105.0;
+    private static final double ZOOM_MS_PER_CELL = 15.0;
+    private static final double ZOOM_MAX_DURATION_MS = 220.0;
 
     public Camera(int worldSizeCells, int baseCellSize, int viewportWidth, int viewportHeight) {
         this.baseCellSize = baseCellSize;
@@ -52,36 +53,44 @@ public class Camera {
         this.x = (worldSizePx - viewportWidth) / 2.0;
         this.y = (worldSizePx - viewportHeight) / 2.0;
 
-        initInertiaTimer();
+        initZoomTimer();
     }
 
-    private void initInertiaTimer() {
-        inertiaTimer = new AnimationTimer() {
+    private void initZoomTimer() {
+        zoomTimer = new AnimationTimer() {
             @Override
             public void handle(long now) {
-                if (Math.abs(velocityZoom) > MIN_ZOOM_VELOCITY) {
-                    double newZoom = zoom + velocityZoom;
-
-                    if (newZoom < minZoom) {
-                        newZoom = minZoom;
-                        velocityZoom = 0;
-                    }
-                    if (newZoom > maxZoom) {
-                        newZoom = maxZoom;
-                        velocityZoom = 0;
-                    }
-
-                    if (Math.abs(newZoom - zoom) > 0.0001) {
-                        applyZoom(newZoom, lastMouseScreenX, lastMouseScreenY);
-                    }
-
-                    velocityZoom *= ZOOM_FRICTION;
-                } else {
-                    velocityZoom = 0;
-                }
+                stepZoom(now);
             }
         };
-        inertiaTimer.start();
+    }
+
+    /** Один шаг плавного зума: eased-прогресс от старой клетки к целевой, шаги по целым пикселям. */
+    private void stepZoom(long now) {
+        if (!zoomAnimating) {
+            zoomTimer.stop();
+            return;
+        }
+        if (zoomAnimStartNanos == 0) zoomAnimStartNanos = now;
+        double t = (now - zoomAnimStartNanos) / zoomAnimDurationNanos;
+        if (t >= 1.0) {
+            if (Math.abs(targetZoom - zoom) > 1e-9) {
+                applyZoom(targetZoom, zoomAnchorX, zoomAnchorY);
+            }
+            zoomAnimating = false;
+            zoomTimer.stop();
+            return;
+        }
+        if (t < 0) t = 0;
+        // ease-out cubic: быстрый отклик в начале и мягкое торможение в конце
+        double eased = 1.0 - Math.pow(1.0 - t, 3.0);
+        double fromCell = zoomAnimFrom * baseCellSize;
+        double toCell = targetZoom * baseCellSize;
+        double cellNow = Math.round(fromCell + (toCell - fromCell) * eased);
+        double newZoom = snapZoom(cellNow / baseCellSize);
+        if (Math.abs(newZoom - zoom) > 1e-9) {
+            applyZoom(newZoom, zoomAnchorX, zoomAnchorY);
+        }
     }
 
     private double snapZoom(double z) {
@@ -91,76 +100,70 @@ public class Camera {
         return cell / baseCellSize;
     }
 
+    /** Применяет уже округлённый зум, сохраняя мировую точку под экранным якорем на месте. */
     private void applyZoom(double newZoom, double mouseScreenX, double mouseScreenY) {
-        newZoom = snapZoom(newZoom);
         if (Math.abs(newZoom - zoom) < 1e-9) return;
-
         double worldX = screenToWorldX(mouseScreenX);
         double worldY = screenToWorldY(mouseScreenY);
-
         zoom = newZoom;
-
         x = worldX - mouseScreenX / zoom;
         y = worldY - mouseScreenY / zoom;
-    }
-
-    public void addZoomInertia(double deltaZoom, double mouseScreenX, double mouseScreenY) {
-        lastMouseScreenX = mouseScreenX;
-        lastMouseScreenY = mouseScreenY;
-        velocityZoom += deltaZoom;
-
-        if (velocityZoom > 0.03) velocityZoom = 0.03;
-        if (velocityZoom < -0.03) velocityZoom = -0.03;
-    }
-
-    public void stopZoomInertia() {
-        velocityZoom = 0;
     }
 
     public void moveWorld(double dx, double dy) {
         x += dx;
         y += dy;
-        stopZoomInertia();
     }
 
     public void moveScreen(double dx, double dy) {
         x -= dx / zoom;
         y -= dy / zoom;
-        stopZoomInertia();
     }
 
-    /** Зум колесом мыши (точка — под курсором). */
+    /** Зум колесом (якорь — позиция курсора). */
     public void zoom(double factor, double mouseScreenX, double mouseScreenY) {
-        zoomAt(factor, mouseScreenX, mouseScreenY, WHEEL_IMPULSE);
+        zoomAt(factor, mouseScreenX, mouseScreenY, 0);
     }
 
-    /** Зум с клавиатуры: точка задаётся снаружи. */
+    /** Зум кнопками/клавиатурой. */
     public void zoomAt(double factor, double screenX, double screenY) {
-        zoomAt(factor, screenX, screenY, BUTTON_IMPULSE);
+        zoomAt(factor, screenX, screenY, 0);
     }
 
-    /** Зум к центру вьюпорта (fallback). */
+    /** Зум из центра (fallback). */
     public void zoomFromCenter(double factor) {
-        zoomAt(factor, viewportWidth / 2.0, viewportHeight / 2.0, BUTTON_IMPULSE);
+        zoomAt(factor, viewportWidth / 2.0, viewportHeight / 2.0, 0);
     }
 
     private void zoomAt(double factor, double screenX, double screenY, double impulse) {
-        double curCell = baseCellSize * zoom;
-        double newCell = Math.round(curCell * factor);
-        if (factor > 1.0 && newCell <= curCell) newCell = curCell + 1.0;
-        if (factor < 1.0 && newCell >= curCell) newCell = curCell - 1.0;
+        // Целимся от текущей цели, чтобы быстрые тики колеса накапливались, а не терялись.
+        double curTargetCell = targetZoom * baseCellSize;
+        double newCell = Math.round(curTargetCell * factor);
+        if (factor > 1.0 && newCell <= curTargetCell) newCell = Math.floor(curTargetCell + 1e-6) + 1.0;
+        if (factor < 1.0 && newCell >= curTargetCell) newCell = Math.ceil(curTargetCell - 1e-6) - 1.0;
         if (newCell < minCellScreen) newCell = minCellScreen;
         if (newCell > maxCellScreen) newCell = maxCellScreen;
 
         double newZoom = newCell / baseCellSize;
-        if (Math.abs(newZoom - zoom) < 1e-9) return;
+        zoomAnchorX = screenX;
+        zoomAnchorY = screenY;
+        if (Math.abs(newZoom - targetZoom) < 1e-9) return;
 
-        lastMouseScreenX = screenX;
-        lastMouseScreenY = screenY;
+        targetZoom = newZoom;
+        zoomAnimFrom = zoom;
+        zoomAnimStartNanos = 0;
+        double cells = Math.abs(targetZoom - zoom) * baseCellSize;
+        double durMs = Math.min(ZOOM_MAX_DURATION_MS, ZOOM_BASE_DURATION_MS + cells * ZOOM_MS_PER_CELL);
+        zoomAnimDurationNanos = durMs * 1_000_000.0;
+        zoomAnimating = true;
+        if (zoomTimer != null) zoomTimer.start();
+    }
 
-        // Шаг зума — целое число пикселей на клетку, поэтому инерция не нужна:
-        // она бы только давала лишние рывки на 1 px.
-        applyZoom(newZoom, screenX, screenY);
+    /** Мгновенно останавливает анимацию зума (например, при выходе из редактора). */
+    public void stopZoomInertia() {
+        zoomAnimating = false;
+        targetZoom = zoom;
+        if (zoomTimer != null) zoomTimer.stop();
     }
 
     public void setViewportSize(int width, int height) {
@@ -171,6 +174,8 @@ public class Camera {
     public double getX() { return x; }
     public double getY() { return y; }
     public double getZoom() { return zoom; }
+    public double getTargetZoom() { return targetZoom; }
+    public boolean isZoomAnimating() { return zoomAnimating; }
     public int getViewportWidth() { return viewportWidth; }
     public int getViewportHeight() { return viewportHeight; }
     public int getBaseCellSize() { return baseCellSize; }
@@ -221,6 +226,7 @@ public class Camera {
     }
 
     public void stop() {
-        inertiaTimer.stop();
+        zoomAnimating = false;
+        if (zoomTimer != null) zoomTimer.stop();
     }
 }

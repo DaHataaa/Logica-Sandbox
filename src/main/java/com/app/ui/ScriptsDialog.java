@@ -343,8 +343,8 @@ public class ScriptsDialog {
         });
         row.setOnMousePressed(e -> {
             if (e.getButton() == MouseButton.PRIMARY && !contextMenuOpen[0]) {
-                row.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getPower()).interpolate(Color.web(colors.getBackground()), 0.85)) + ";"
-                        + "-fx-border-color: " + colors.getPower() + "; -fx-border-width: 2;"
+                row.setStyle("-fx-background-color: " + UiKit.toHex(Color.web(colors.getSignalOn()).interpolate(Color.web(colors.getBackground()), 0.80)) + ";"
+                        + "-fx-border-color: " + colors.getSignalOn() + "; -fx-border-width: 2.0;"
                         + "-fx-border-radius: 6; -fx-background-radius: 6;");
             }
         });
@@ -505,7 +505,8 @@ public class ScriptsDialog {
         String bg = UiKit.toHex(Color.web(colors.getBackground()).interpolate(Color.web(colors.getGrid()),
                 selected ? 0.045 : hover ? 0.06 : 0.03));
         String border = selected ? colors.getSignalOn() : hover ? colors.getGrid() : "transparent";
-        double bw = selected ? 2.5 : 1.5;
+        // Постоянная толщина рамки, чтобы выбор и наведение не сдвигали текст строки.
+        final double bw = 2.0;
         return "-fx-background-color: " + bg + ";"
                 + "-fx-border-color: " + border + "; -fx-border-width: " + bw + ";"
                 + "-fx-border-radius: 6; -fx-background-radius: 6;";

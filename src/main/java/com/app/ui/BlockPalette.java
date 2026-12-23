@@ -435,27 +435,25 @@ public class BlockPalette extends VBox {
         Color fill;
         String fillCss;
         String border;
-        double bw;
+        // Толщина рамки одинакова во всех состояниях: hover/press/selected меняют только цвет,
+        // поэтому строка палитры не дёргается и содержимое не сдвигается.
+        final double bw = 1.5;
         if (pressed) {
             fill = power.interpolate(bg, 0.82);
             fillCss = UiKit.toHex(fill);
             border = UiKit.toHex(power);
-            bw = 1.8;
         } else if (selected) {
             fill = signal.interpolate(bg, 0.84);
             fillCss = UiKit.toHex(fill);
             border = UiKit.toHex(signal);
-            bw = 1.8;
         } else if (hover) {
             fill = soft(ink, 0.91);
             fillCss = UiKit.toHex(fill);
             border = UiKit.rgba(ink, 0.34);
-            bw = 1.3;
         } else {
             fill = bg;
             fillCss = "transparent";
             border = "transparent";
-            bw = 1.3;
         }
         row.setStyle("-fx-background-color: " + fillCss + ";"
                 + "-fx-background-radius: 7; -fx-border-radius: 7;"
