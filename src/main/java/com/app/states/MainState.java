@@ -1815,7 +1815,7 @@ public class MainState implements State {
         if (keyboardCursorActive) {
             double screenX = camera.worldToScreenX(keyboardCursorX * camera.getBaseCellSize());
             double screenY = camera.worldToScreenY(keyboardCursorY * camera.getBaseCellSize());
-            double cellSize = camera.getCellScreenSize();
+            double cellSize = camera.getZoom() * camera.getBaseCellSize();
 
             gc.setStroke(Color.web(gridColor));
             gc.setLineWidth(3);
@@ -1855,7 +1855,7 @@ public class MainState implements State {
         if (inst == null) return null;
         inst.initGeometry();
         int base = camera.getBaseCellSize();
-        int cellPx = camera.getCellScreenSize();
+        double cellPx = camera.getZoom() * base;
         double sx1 = Math.round(camera.worldToScreenX(inst.x * base));
         double sy1 = Math.round(camera.worldToScreenY(inst.y * base));
         double sx2 = sx1 + inst.getWidth() * cellPx;
@@ -1867,7 +1867,7 @@ public class MainState implements State {
         if (inst == null || inst.layer != world.getCurrentLayer()) return null;
         double[] b = circuitScreenBounds(inst);
         if (b == null) return null;
-        double cellPx = camera.getCellScreenSize();
+        double cellPx = camera.getZoom() * camera.getBaseCellSize();
         if (cellPx < 6) return null;
         double r = cellPx * 0.35;
         double cx = b[2] - cellPx * 0.5;
@@ -1888,7 +1888,7 @@ public class MainState implements State {
             if (b == null) continue;
             double dx = p.getX() - b[0];
             double dy = p.getY() - b[1];
-            double rr = b[2] + camera.getCellScreenSize() * 0.08;
+            double rr = b[2] + camera.getZoom() * camera.getBaseCellSize() * 0.08;
             if (dx * dx + dy * dy <= rr * rr) return inst;
         }
         return null;
@@ -1979,7 +1979,7 @@ public class MainState implements State {
         if (list.isEmpty()) return;
         int layer = world.getCurrentLayer();
         ColorConfig colors = SpriteManager.getInstance().getColors();
-        double cellPx = camera.getCellScreenSize();
+        double cellPx = camera.getZoom() * camera.getBaseCellSize();
         double cw = renderer.getCanvas().getWidth();
         double ch = renderer.getCanvas().getHeight();
         for (CircuitInstance inst : list) {
@@ -2055,7 +2055,7 @@ public class MainState implements State {
         if (list.isEmpty()) return;
         ColorConfig colors = SpriteManager.getInstance().getColors();
         int layer = world.getCurrentLayer();
-        double cellPx = camera.getCellScreenSize();
+        double cellPx = camera.getZoom() * camera.getBaseCellSize();
         double baseLw = Math.max(1.0, cellPx * 0.065);
         for (CircuitInstance inst : list) {
             if (inst.layer != layer) continue;

@@ -344,7 +344,9 @@ public class GridRenderer {
         int ch = (int) Math.ceil(chD);
         ensureFrame(cw, ch);
 
-        int cellScreenSize = camera.getCellScreenSize();
+        // Непрерывный размер клетки: во время плавного зума он дробный, в покое — целое число px.
+        double cellPx = camera.getZoom() * baseCellSize;
+        int tileCell = Math.max(1, (int) Math.round(cellPx));
         int currentLayer = world.getCurrentLayer();
         int revision = world.getRenderRevision();
         double camX = camera.getX(), camY = camera.getY(), camZoom = camera.getZoom();
@@ -353,7 +355,7 @@ public class GridRenderer {
                 && lastFrameRevision == revision && lastFrameLayer == currentLayer
                 && lastFrameCamX == camX && lastFrameCamY == camY && lastFrameCamZoom == camZoom;
         if (!same) {
-            buildBaseFrame(cw, ch, currentLayer, cellScreenSize);
+            buildBaseFrame(cw, ch, currentLayer, cellPx, tileCell);
             framePixelWriter.setPixels(0, 0, cw, ch, PixelFormat.getIntArgbInstance(), frame, 0, cw);
             lastFrameW = cw;
             lastFrameH = ch;
@@ -369,15 +371,15 @@ public class GridRenderer {
         gc.drawImage(frameImage, 0, 0);
 
         // Схемы и текст — поверх базового кадра
-        renderCircuits(currentLayer, cellScreenSize);
+        renderCircuits(currentLayer, cellPx);
         int startX = Math.max(0, camera.getVisibleStartX(worldSizeCells));
         int startY = Math.max(0, camera.getVisibleStartY(worldSizeCells));
         int endX = Math.min(worldSizeCells, camera.getVisibleEndX(worldSizeCells));
         int endY = Math.min(worldSizeCells, camera.getVisibleEndY(worldSizeCells));
-        renderTextBlocks(currentLayer, startX, startY, endX, endY, cellScreenSize);
+        renderTextBlocks(currentLayer, startX, startY, endX, endY, cellPx);
     }
 
-    private void buildBaseFrame(int cw, int ch, int layer, int cellScreenSize) {
+    private void buildBaseFrame(int cw, int ch, int layer, double cellPx, int tileCell) {
         Arrays.fill(frame, bgArgb);
 
         int startX = Math.max(0, camera.getVisibleStartX(worldSizeCells));
@@ -390,66 +392,102 @@ public class GridRenderer {
 
         if (screenXs.length < cols + 1) screenXs = new int[cols + 1];
         if (screenYs.length < rows + 1) screenYs = new int[rows + 1];
-        // Единая целочисленная решётка: шаг клетки ровно cellScreenSize пикселей,
-        // привязанная к мировому нулю — соседние тайлы стыкуются без щелей и перекрытий.
-        int baseX = (int) Math.round(camera.worldToScreenX(0)) + startX * cellScreenSize;
-        int baseY = (int) Math.round(camera.worldToScreenY(0)) + startY * cellScreenSize;
+        // Границы клеток считаем от мировых координат и округляем каждую отдельно:
+        // при дробном зуме соседние клетки отличаются шириной на 1 px, но общие границы
+        // совпадают — щелей и перекрытий нет, а масштаб меняется непрерывно и плавно.
         for (int i = 0; i <= cols; i++) {
-            screenXs[i] = baseX + i * cellScreenSize;
+            screenXs[i] = (int) Math.round(camera.worldToScreenX((startX + i) * baseCellSize));
         }
         for (int j = 0; j <= rows; j++) {
-            screenYs[j] = baseY + j * cellScreenSize;
+            screenYs[j] = (int) Math.round(camera.worldToScreenY((startY + j) * baseCellSize));
         }
 
         int layerOffset = layer * world.sizeSq;
         boolean[] signals = world.getSignalsArray();
         int[] blockTypes = world.blockTypes;
         int[] blockDirs = world.blockDirs;
-        CellTileSet tileSet = getTileSet(cellScreenSize);
+        CellTileSet tileSet = getTileSet(tileCell);
         for (int y = startY; y < endY; y++) {
             int iy = screenYs[y - startY];
+            int ih = screenYs[y - startY + 1] - iy;
+            if (ih <= 0) continue;
             int rowStart = layerOffset + y * worldSizeCells;
             for (int x = startX; x < endX; x++) {
                 int idx = rowStart + x;
                 int typeId = blockTypes[idx];
                 if (typeId == World.TYPE_EMPTY || typeId == World.TYPE_CIRCUIT) continue;
+                int ix = screenXs[x - startX];
+                int iw = screenXs[x - startX + 1] - ix;
+                if (iw <= 0) continue;
                 int dirIdx = blockDirs[idx] & 3;
-                int[] tile = getTile(tileSet, typeId, dirIdx, cellScreenSize, signals[idx]);
-                blitTile(tile, cellScreenSize, screenXs[x - startX], iy, cw, ch);
+                int[] tile = getTile(tileSet, typeId, dirIdx, tileCell, signals[idx]);
+                blitTile(tile, tileCell, ix, iy, iw, ih, cw, ch);
             }
         }
-        drawGridLines(cols, rows, cellScreenSize, cw, ch);
+        drawGridLines(cols, rows, tileCell, cw, ch);
     }
 
-    private void blitTile(int[] tile, int cellSize, int dx, int dy, int cw, int ch) {
-        // Быстрый путь: клетка целиком в кадре
-        if (dx >= 0 && dy >= 0 && dx + cellSize <= cw && dy + cellSize <= ch) {
-            int src = 0;
-            int dst = dy * cw + dx;
-            if (cellSize <= 5) {
-                // Мелкие клетки: без накладных расходов System.arraycopy на каждую строку
-                for (int row = 0; row < cellSize; row++) {
-                    for (int col = 0; col < cellSize; col++) {
-                        frame[dst + col] = tile[src + col];
+    // Кэш отображения dst→src для nearest-neighbor масштабирования тайла при дробном зуме
+    private int[] scaleMapX = new int[0];
+    private int[] scaleMapY = new int[0];
+    private int scaleMapTile = -1, scaleMapW = -1, scaleMapH = -1;
+
+    private void ensureScaleMaps(int tileSize, int dw, int dh) {
+        if (scaleMapTile == tileSize && scaleMapW == dw && scaleMapH == dh) return;
+        if (scaleMapX.length < dw) scaleMapX = new int[dw];
+        if (scaleMapY.length < dh) scaleMapY = new int[dh];
+        for (int i = 0; i < dw; i++) scaleMapX[i] = (i * tileSize) / dw;
+        for (int j = 0; j < dh; j++) scaleMapY[j] = (j * tileSize) / dh;
+        scaleMapTile = tileSize;
+        scaleMapW = dw;
+        scaleMapH = dh;
+    }
+
+    private void blitTile(int[] tile, int tileSize, int dx, int dy, int dw, int dh, int cw, int ch) {
+        if (tile == null || dw <= 0 || dh <= 0) return;
+        if (dw == tileSize && dh == tileSize) {
+            // Быстрый путь: клетка целиком в кадре и масштаб целочисленный (в покое всегда так)
+            if (dx >= 0 && dy >= 0 && dx + tileSize <= cw && dy + tileSize <= ch) {
+                int src = 0;
+                int dst = dy * cw + dx;
+                if (tileSize <= 5) {
+                    // Мелкие клетки: без накладных расходов System.arraycopy на каждую строку
+                    for (int row = 0; row < tileSize; row++) {
+                        for (int col = 0; col < tileSize; col++) {
+                            frame[dst + col] = tile[src + col];
+                        }
+                        src += tileSize;
+                        dst += cw;
                     }
-                    src += cellSize;
-                    dst += cw;
+                    return;
+                }
+                for (int row = 0; row < tileSize; row++, src += tileSize, dst += cw) {
+                    System.arraycopy(tile, src, frame, dst, tileSize);
                 }
                 return;
             }
-            for (int row = 0; row < cellSize; row++, src += cellSize, dst += cw) {
-                System.arraycopy(tile, src, frame, dst, cellSize);
+            int sx = 0, sy = 0, w = tileSize, h = tileSize;
+            if (dx < 0) { sx = -dx; w += dx; dx = 0; }
+            if (dy < 0) { sy = -dy; h += dy; dy = 0; }
+            if (dx + w > cw) w = cw - dx;
+            if (dy + h > ch) h = ch - dy;
+            if (w <= 0 || h <= 0) return;
+            for (int row = 0; row < h; row++) {
+                System.arraycopy(tile, (sy + row) * tileSize + sx, frame, (dy + row) * cw + dx, w);
             }
             return;
         }
-        int sx = 0, sy = 0, w = cellSize, h = cellSize;
-        if (dx < 0) { sx = -dx; w += dx; dx = 0; }
-        if (dy < 0) { sy = -dy; h += dy; dy = 0; }
-        if (dx + w > cw) w = cw - dx;
-        if (dy + h > ch) h = ch - dy;
-        if (w <= 0 || h <= 0) return;
-        for (int row = 0; row < h; row++) {
-            System.arraycopy(tile, (sy + row) * cellSize + sx, frame, (dy + row) * cw + dx, w);
+        // Дробный зум: клетка шире/уже кэшированного тайла на 1 px — nearest-neighbor без размытия.
+        ensureScaleMaps(tileSize, dw, dh);
+        int x0 = Math.max(0, dx), y0 = Math.max(0, dy);
+        int x1 = Math.min(cw, dx + dw), y1 = Math.min(ch, dy + dh);
+        if (x0 >= x1 || y0 >= y1) return;
+        for (int y = y0; y < y1; y++) {
+            int srcRow = scaleMapY[y - dy] * tileSize;
+            int dstRow = y * cw;
+            for (int x = x0; x < x1; x++) {
+                frame[dstRow + x] = tile[srcRow + scaleMapX[x - dx]];
+            }
         }
     }
 
@@ -525,7 +563,7 @@ public class GridRenderer {
         frameDirty = true;
     }
 
-    private void renderCircuits(int layer, int cellScreenSize) {
+    private void renderCircuits(int layer, double cellScreenSize) {
         List<CircuitInstance> insts = getCircuitsForRender();
         if (insts.isEmpty()) return;
         boolean[] signals = world.getSignalsArray();
@@ -538,7 +576,7 @@ public class GridRenderer {
             int fw = inst.getWidth();
             int fh = inst.getHeight();
             double cellPx = cellScreenSize;
-            // Привязываем схему к той же целочисленной сетке, что и клетки
+            // Привязываем схему к той же сетке, что и клетки; при дробном зуме размер клетки дробный.
             double sx1 = Math.round(camera.worldToScreenX(inst.x * base));
             double sy1 = Math.round(camera.worldToScreenY(inst.y * base));
             double sx2 = sx1 + fw * cellPx;
@@ -623,7 +661,7 @@ public class GridRenderer {
         return q;
     }
 
-    private void renderTextBlocks(int layer, int startX, int startY, int endX, int endY, int cellScreenSize) {
+    private void renderTextBlocks(int layer, int startX, int startY, int endX, int endY, double cellScreenSize) {
         if (cellScreenSize <= TINY_CELL_THRESHOLD) return;
 
         double fontSize = Math.max(6.0, cellScreenSize / 1);

@@ -39,7 +39,7 @@
 ### Готовый exe
 
 1. Скачай последний архив со страницы [**Releases**](https://github.com/DaHataaa/Logica-Sandbox/releases).
-2. Распакуй `Logica-Sandbox-2.8.10.zip`.
+2. Распакуй `Logica-Sandbox-2.8.11.zip`.
 3. Запусти `Logica-Sandbox\Logica-Sandbox.exe`.
 
 В чистом архиве — приложение, карта **`QUICK GUIDE`** (короткий интерактивный гайд) и базовые
@@ -62,7 +62,7 @@ mvn javafx:run
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.10.jar
+# → target/Logica-Sandbox-2.8.11.jar
 ```
 
 Для запуска jar держи рядом с ним папку `data/`. В IntelliJ IDEA достаточно открыть `pom.xml`,
@@ -278,9 +278,12 @@ flowchart LR
   продолжает работать на Java-ядре.
 - **Рендер** — программный `int[]` framebuffer, кэш тайлов клеток, кэш превью схем, один `drawImage`
   на кадр, целочисленная сетка без щелей и ограниченные LRU-кэши. Зум — «умная физика»: колесо,
-  `-`/`+` и кнопки двигают цель, а критически демпфированная пружина плавно догоняет её (шаги по
-  целым пикселям клетки, якорь — курсор/клавиатурный курсор). Повторные тики во время инерции
-  только сдвигают цель и сохраняют скорость и позицию — движение не сбрасывается и не дёргается.
+  `-`/`+` и кнопки двигают цель, а критически демпфированная пружина
+  (`x'' + 2ω·x' + ω²·(x − target) = 0`, ω = 22 1/с, затухание ~0.26 с) плавно догоняет её.
+  Во время движения масштаб дробный и клетки рисуются nearest-neighbor без размытия и щелей,
+  в покое приходит ровно к целому размеру клетки; якорь — курсор/клавиатурный курсор. Повторные
+  тики во время инерции только сдвигают цель и сохраняют скорость и позицию — движение не
+  сбрасывается и не дёргается.
 - **Минималистичные анимации интерфейса** — карточки библиотеки и кнопки плавно интерполируют
   цвета рамки/фона/текста при наведении и нажатии, кнопки при нажатии мягко сжимаются (0.965,
   layout не меняется); окна и диалоги появляются с коротким fade + подъёмом на 5–6 px, переключение
@@ -567,7 +570,7 @@ Logica-Sandbox/
 
 ```bash
 mvn clean package
-# → target/Logica-Sandbox-2.8.10.jar
+# → target/Logica-Sandbox-2.8.11.jar
 ```
 
 Jar собирается под текущую ОС: для Windows и Linux нужны отдельные сборки, потому что JavaFX
@@ -610,14 +613,14 @@ python -m pip install --target native\_pydeps ziglang
 ```powershell
 mvn clean package
 mkdir target\jpackage-input -Force
-copy target\Logica-Sandbox-2.8.10.jar target\jpackage-input\
+copy target\Logica-Sandbox-2.8.11.jar target\jpackage-input\
 xcopy data target\jpackage-input\data /E /I
 
 jpackage --type app-image `
   --name Logica-Sandbox `
-  --app-version 2.8.10 `
+  --app-version 2.8.11 `
   --input target\jpackage-input `
-  --main-jar Logica-Sandbox-2.8.10.jar `
+  --main-jar Logica-Sandbox-2.8.11.jar `
   --main-class com.app.Launcher `
   --icon path\to\icon.ico `
   --win-console `
