@@ -3550,6 +3550,7 @@ public class HubState implements State {
         embeddedEditor = CircuitLibraryDialog.createEmbedded(null, this::closeCircuitEditor);
         if (circuitId != null && !circuitId.isEmpty()) embeddedEditor.selectCircuit(circuitId);
         buildRoot();
+        UiKit.fadeIn(root.getCenter(), 150, 5);
         rememberEditorSelection(circuitId);
     }
 
@@ -3632,6 +3633,7 @@ public class HubState implements State {
         ensureSelection();
         pendingScrollKey = prefer != null ? selectedKey : null;
         buildRoot();
+        UiKit.fadeIn(root.getCenter(), 140, 5);
         if (pendingScrollKey == null) restoreScrollSoon();
     }
 
@@ -3990,6 +3992,7 @@ public class HubState implements State {
             if (choice[0] == null) choice[0] = ConflictChoice.CANCEL;
         });
         d.setScene(scene);
+        UiKit.animateOpen(d, rootBox, bg);
         d.setOnShown(e -> replace.requestFocus());
         d.showAndWait();
         return choice[0] == null ? ConflictChoice.CANCEL : choice[0];
@@ -4007,6 +4010,7 @@ public class HubState implements State {
         settingsSection = SettingsSection.ALL;
         setNotice("", false);
         buildRoot();
+        UiKit.fadeIn(root.getCenter(), 150, 5);
         restoreScrollSoon();
     }
 
@@ -4017,6 +4021,7 @@ public class HubState implements State {
         AudioManager.getInstance().refreshVolumes();
         mode = Mode.LIBRARY;
         buildRoot();
+        UiKit.fadeIn(root.getCenter(), 140, 5);
         restoreScrollSoon();
     }
 
@@ -4039,6 +4044,7 @@ public class HubState implements State {
         buildRoot();
         ensureSelection();
         refreshAll();
+        UiKit.fadeIn(root.getCenter(), 140, 5);
     }
 
     private VBox buildSettingsSidebar() {

@@ -427,6 +427,7 @@ public class CircuitLibraryDialog {
             AudioManager.installButtonSound(scene);
             target = scene;
             stage.setScene(scene);
+            UiKit.animateOpen(stage, rootStack, Color.web(colors.getBackground()));
         } else {
             target = rootStack;
         }

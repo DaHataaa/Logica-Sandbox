@@ -189,6 +189,7 @@ public final class UpdateDialog {
             }
         });
         stage.setScene(scene);
+        UiKit.animateOpen(stage, root, bg);
         stage.setOnCloseRequest(ev -> {
             if (busy[0]) ev.consume();
         });

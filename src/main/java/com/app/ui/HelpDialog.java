@@ -110,6 +110,7 @@ public class HelpDialog {
             }
         });
         dlg.setScene(scene);
+        UiKit.animateOpen(dlg, rootBox, Color.web(colors.getBackground()));
         try { AudioManager.installButtonSound(scene); } catch (Throwable ignored) {}
         if (owner != null) {
             dlg.setOnShown(ev -> {

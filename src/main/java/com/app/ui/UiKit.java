@@ -9,8 +9,10 @@ import javafx.animation.KeyValue;
 import javafx.animation.Timeline;
 import javafx.beans.property.DoubleProperty;
 import javafx.beans.property.SimpleDoubleProperty;
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -66,6 +68,63 @@ public final class UiKit {
         return r;
     }
 
+    /**
+     * Минималистичное появление окна/попапа: лёгкий подъём на несколько пикселей и плавное
+     * проявление содержимого. Вызывать после setScene и до show()/showAndWait().
+     * Не перезаписывает существующий onShown окна.
+     */
+    public static void animateOpen(Window w, Node content, Color sceneFill) {
+        animateOpen(w, content, sceneFill, 140, 6);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static void animateOpen(Window w, Node content, Color sceneFill, double durationMs, double slidePx) {
+        if (w == null || content == null) return;
+        if (content.getScene() != null && sceneFill != null) content.getScene().setFill(sceneFill);
+        content.setOpacity(0);
+        content.setTranslateY(slidePx);
+        final ChangeListener<Boolean>[] holder = new ChangeListener[1];
+        holder[0] = (obs, was, now) -> {
+            if (!now) return;
+            w.showingProperty().removeListener(holder[0]);
+            playFadeIn(content, durationMs, slidePx);
+        };
+        if (w.isShowing()) {
+            holder[0].changed(w.showingProperty(), false, true);
+        } else {
+            w.showingProperty().addListener(holder[0]);
+        }
+    }
+
+    /** Плавное проявление панели/режима внутри окна (fade + лёгкий подъём). */
+    public static void fadeIn(Node node, double durationMs, double slidePx) {
+        if (node == null) return;
+        node.setOpacity(0);
+        node.setTranslateY(slidePx);
+        playFadeIn(node, durationMs, slidePx);
+    }
+
+    private static void playFadeIn(Node content, double durationMs, double slidePx) {
+        Object oldProp = content.getProperties().get("uk.fadeTimeline");
+        if (oldProp instanceof Timeline) ((Timeline) oldProp).stop();
+        content.getProperties().remove("uk.fadeTimeline");
+        DoubleProperty p = new SimpleDoubleProperty(0);
+        p.addListener((o, a, v) -> {
+            double t = v.doubleValue();
+            content.setOpacity(t);
+            content.setTranslateY(slidePx * (1.0 - t));
+        });
+        Timeline tl = new Timeline(new KeyFrame(Duration.millis(durationMs),
+                new KeyValue(p, 1.0, Interpolator.EASE_OUT)));
+        tl.setOnFinished(e -> {
+            content.getProperties().remove("uk.fadeTimeline");
+            content.setOpacity(1);
+            content.setTranslateY(0);
+        });
+        content.getProperties().put("uk.fadeTimeline", tl);
+        tl.play();
+    }
+
     public static HBox titleBar(String title, String subtitle, ColorConfig colors) {
         Label t = label(title, Color.web(colors.getGrid()), 26, true);
         Label s = label(subtitle, Color.web(colors.getGrid(), 0.6), 12, false);
@@ -105,13 +164,48 @@ public final class UiKit {
         b.getProperties().put("uk.compact", compact);
         applyButton(b, colors, kind, ButtonState.NORMAL, false);
         b.setOnMouseEntered(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.HOVER, true); });
-        b.setOnMouseExited(e -> applyButton(b, colors, kind, ButtonState.NORMAL, !b.isDisabled()));
-        b.setOnMousePressed(e -> { if (!b.isDisabled()) applyButton(b, colors, kind, ButtonState.PRESSED, true); });
-        b.setOnMouseReleased(e -> {
-            if (!b.isDisabled()) applyButton(b, colors, kind, b.isHover() ? ButtonState.HOVER : ButtonState.NORMAL, true);
+        b.setOnMouseExited(e -> {
+            applyButton(b, colors, kind, ButtonState.NORMAL, !b.isDisabled());
+            animateButtonScale(b, 1.0, 100);
         });
-        b.disabledProperty().addListener((o, was, now) -> applyButton(b, colors, kind, ButtonState.NORMAL, false));
+        b.setOnMousePressed(e -> {
+            if (!b.isDisabled()) {
+                applyButton(b, colors, kind, ButtonState.PRESSED, true);
+                animateButtonScale(b, 0.965, 70);
+            }
+        });
+        b.setOnMouseReleased(e -> {
+            applyButton(b, colors, kind, !b.isDisabled() && b.isHover() ? ButtonState.HOVER : ButtonState.NORMAL,
+                    !b.isDisabled());
+            animateButtonScale(b, 1.0, 110);
+        });
+        b.disabledProperty().addListener((o, was, now) -> {
+            applyButton(b, colors, kind, ButtonState.NORMAL, false);
+            if (now) resetButtonScale(b);
+        });
         return b;
+    }
+
+    /** Минималистичное нажатие: лёгкое сжатие кнопки (визуально, layout не меняется). */
+    private static void animateButtonScale(Button b, double target, double durationMs) {
+        Object tlProp = b.getProperties().get("uk.scaleTimeline");
+        if (tlProp instanceof Timeline) ((Timeline) tlProp).stop();
+        b.getProperties().remove("uk.scaleTimeline");
+        if (Math.abs(b.getScaleX() - target) < 0.0005 && Math.abs(b.getScaleY() - target) < 0.0005) return;
+        Timeline tl = new Timeline(new KeyFrame(Duration.millis(durationMs),
+                new KeyValue(b.scaleXProperty(), target, Interpolator.EASE_OUT),
+                new KeyValue(b.scaleYProperty(), target, Interpolator.EASE_OUT)));
+        tl.setOnFinished(e -> b.getProperties().remove("uk.scaleTimeline"));
+        b.getProperties().put("uk.scaleTimeline", tl);
+        tl.play();
+    }
+
+    private static void resetButtonScale(Button b) {
+        Object tlProp = b.getProperties().get("uk.scaleTimeline");
+        if (tlProp instanceof Timeline) ((Timeline) tlProp).stop();
+        b.getProperties().remove("uk.scaleTimeline");
+        b.setScaleX(1.0);
+        b.setScaleY(1.0);
     }
 
     private static String num(double v) {
@@ -344,6 +438,7 @@ public final class UiKit {
             }
         });
         dlg.setScene(scene);
+        animateOpen(dlg, rootBox, bg);
         try { AudioManager.installButtonSound(scene); } catch (Throwable ignored) {}
         dlg.sizeToScene();
         if (owner != null) {

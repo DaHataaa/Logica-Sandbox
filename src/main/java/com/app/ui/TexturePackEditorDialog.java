@@ -150,6 +150,7 @@ public final class TexturePackEditorDialog {
                 }
             });
             dialog.setScene(scene);
+            UiKit.animateOpen(dialog, root, bg);
             dialog.setOnCloseRequest(ev -> {
                 ev.consume();
                 requestClose();

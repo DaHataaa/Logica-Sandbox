@@ -107,6 +107,7 @@ public class TextEditorDialog {
             }
         });
         dialog.setScene(scene);
+        UiKit.animateOpen(dialog, root, Color.web(colors.getBackground()));
         try { AudioManager.installButtonSound(scene); } catch (Throwable ignored) {}
         dialog.sizeToScene();
         if (owner != null) dialog.setOnShown(ev -> {

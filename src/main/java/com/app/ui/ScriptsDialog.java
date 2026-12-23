@@ -255,6 +255,7 @@ public class ScriptsDialog {
             }
         });
         dialog.setScene(scene);
+        UiKit.animateOpen(dialog, root, Color.web(colors.getBackground()));
         AudioManager.installButtonSound(scene);
 
         dialog.setOnCloseRequest(ev -> {

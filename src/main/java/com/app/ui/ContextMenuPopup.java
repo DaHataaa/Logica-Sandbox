@@ -203,7 +203,9 @@ public class ContextMenuPopup {
             popup.setOnHidden(ev -> { if (blocker != null) blocker.setBlocked(false); });
         }
 
+        box.setOpacity(0);
         popup.show(owner, screenX, screenY);
+        UiKit.fadeIn(box, 90, 4);
     }
 
     /** Упрощённый вариант без блокировки фона. */
