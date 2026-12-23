@@ -23,11 +23,11 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Единый снимок библиотеки: каталог (онлайн) + реестр установленного + файлы в data/.
- * Порядок: обновления -> установленные/локальные -> доступные онлайн, внутри групп по алфавиту.
+ * Единый снимок библиотеки: каталог (онлайн) + скачанные и прочие локальные файлы из data/.
+ * Порядок: локальные -> доступные онлайн, внутри групп по алфавиту.
  */
 public final class LibraryIndex {
-    /** Порядок карточек в ленте: мои (обновления, затем установленные/локальные), потом каталог. */
+    /** Порядок карточек в ленте: локальные файлы (включая скачанные), потом остальной каталог. */
     public static final Comparator<LibraryEntry> ORDER = Comparator
             .comparingInt((LibraryEntry e) -> e.status.sortGroup())
             .thenComparing(e -> e.displayTitle().toLowerCase(Locale.ROOT))
@@ -60,12 +60,6 @@ public final class LibraryIndex {
     public int countLocal() {
         int n = 0;
         for (LibraryEntry e : entries) if (e.isLocal()) n++;
-        return n;
-    }
-
-    public int countUpdates() {
-        int n = 0;
-        for (LibraryEntry e : entries) if (e.status == LibraryEntry.Status.UPDATE) n++;
         return n;
     }
 
@@ -116,31 +110,11 @@ public final class LibraryIndex {
 
         List<LibraryEntry> out = new ArrayList<>();
         for (ContentItem item : items) {
-            ContentState.Status st = state.status(item);
             Path localPath = state.localPathFor(item);
-            String localFile = localPath == null ? "" : localPath.getFileName().toString();
-            boolean localModified = false;
-            LibraryEntry.Status status;
-            switch (st) {
-                case INSTALLED:
-                    localModified = state.isLocallyModified(item);
-                    status = localModified ? LibraryEntry.Status.INSTALLED_MODIFIED : LibraryEntry.Status.INSTALLED;
-                    break;
-                case UPDATE:
-                    localModified = state.isLocallyModified(item);
-                    status = LibraryEntry.Status.UPDATE;
-                    break;
-                case LOCAL:
-                    status = LibraryEntry.Status.LOCAL;
-                    break;
-                default:
-                    status = LibraryEntry.Status.AVAILABLE;
-            }
-            if (localPath == null) {
-                localFile = "";
-                status = LibraryEntry.Status.AVAILABLE;
-                localModified = false;
-            } else {
+            boolean downloaded = localPath != null;
+            String localFile = downloaded ? localPath.getFileName().toString() : "";
+            LibraryEntry.Status status = downloaded ? LibraryEntry.Status.LOCAL : LibraryEntry.Status.AVAILABLE;
+            if (downloaded) {
                 String lf = localFile.toLowerCase(Locale.ROOT);
                 switch (item.kind) {
                     case MAP: claimedMaps.add(lf); break;
@@ -155,7 +129,7 @@ public final class LibraryIndex {
             Map<String, String> colors = null;
             List<String> sprites = null;
             long size = item.size;
-            if (localPath != null) {
+            if (downloaded) {
                 switch (item.kind) {
                     case MAP:
                         ms = mapStats.get(localFile.toLowerCase(Locale.ROOT));
@@ -183,7 +157,7 @@ public final class LibraryIndex {
             out.add(new LibraryEntry(
                     item, item.kind, item.key(),
                     item.displayTitle(), item.name, item.description, item.author, item.tags,
-                    status, localModified, localPath, localFile,
+                    status, localPath, localFile,
                     size, item.version, item.updated,
                     ms, cd, colors, sprites));
         }
@@ -197,7 +171,7 @@ public final class LibraryIndex {
             out.add(new LibraryEntry(
                     null, ContentItem.Kind.MAP, localKey(ContentItem.Kind.MAP, f),
                     stem, stem, "", "", Collections.emptyList(),
-                    LibraryEntry.Status.LOCAL, false, p, f,
+                    LibraryEntry.Status.LOCAL, p, f,
                     fileSize(p, 0), 0, "",
                     mapStats.get(lf), null, null, null));
         }
@@ -211,7 +185,7 @@ public final class LibraryIndex {
             out.add(new LibraryEntry(
                     null, ContentItem.Kind.CIRCUIT, localKey(ContentItem.Kind.CIRCUIT, fileName),
                     title, title, d.description == null ? "" : d.description, "", Collections.emptyList(),
-                    LibraryEntry.Status.LOCAL, false, p, fileName,
+                    LibraryEntry.Status.LOCAL, p, fileName,
                     fileSize(p, 0), 0, "",
                     null, d, null, null));
         }
@@ -224,7 +198,7 @@ public final class LibraryIndex {
             out.add(new LibraryEntry(
                     null, ContentItem.Kind.SCRIPT, localKey(ContentItem.Kind.SCRIPT, f),
                     stem, stem, description, "", Collections.emptyList(),
-                    LibraryEntry.Status.LOCAL, false, p, f,
+                    LibraryEntry.Status.LOCAL, p, f,
                     fileSize(p, 0), 0, "",
                     null, null, null, null));
         }
@@ -241,13 +215,13 @@ public final class LibraryIndex {
             out.add(new LibraryEntry(
                     null, ContentItem.Kind.TEXTUREPACK, localKey(ContentItem.Kind.TEXTUREPACK, name),
                     name, name, "", author, Collections.emptyList(),
-                    LibraryEntry.Status.LOCAL, false, dir, name,
+                    LibraryEntry.Status.LOCAL, dir, name,
                     dirSize(dir), 0, "",
                     null, null, colors, sprites));
         }
 
         // Встроенная тема Classic всегда доступна как локальный оригинальный текстурпак,
-        // но не создаёт файлов в data/texturepacks. Если локальный Classic скачан/подписан,
+        // но не создаёт файлов в data/texturepacks. Если локальный Classic скачан,
         // его запись выше уже заняла это место.
         if (!claimedPacks.contains(DefaultTheme.PACK_NAME.toLowerCase(Locale.ROOT))) {
             Path builtInDir = ContentState.packsDir().resolve(DefaultTheme.PACK_NAME);
@@ -256,7 +230,7 @@ public final class LibraryIndex {
                     localKey(ContentItem.Kind.TEXTUREPACK, DefaultTheme.PACK_NAME),
                     DefaultTheme.PACK_NAME, DefaultTheme.PACK_NAME,
                     "Original Classic theme bundled with the app", "Danila Khatuncev", Collections.emptyList(),
-                    LibraryEntry.Status.LOCAL, false, builtInDir, DefaultTheme.PACK_NAME,
+                    LibraryEntry.Status.LOCAL, builtInDir, DefaultTheme.PACK_NAME,
                     0, 0, "",
                     null, null, DefaultTheme.colorsMap(),
                     java.util.Arrays.asList(DefaultTheme.spriteNames()), true));

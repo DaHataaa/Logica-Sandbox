@@ -78,6 +78,7 @@ import javafx.stage.Window;
 import javafx.util.Duration;
 
 import java.awt.Desktop;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -97,7 +98,7 @@ import java.util.Map;
  */
 public class HubState implements State {
     public enum Area {
-        LIBRARY("MY LIBRARY", "Local files & subscriptions"),
+        LIBRARY("MY LIBRARY", "Local files on this PC"),
         ONLINE("ONLINE", "Catalog");
 
         final String title;
@@ -106,19 +107,6 @@ public class HubState implements State {
         Area(String title, String subtitle) {
             this.title = title;
             this.subtitle = subtitle;
-        }
-    }
-
-    /** Подфильтр внутри My library: только независимые локальные файлы или подписанные копии из каталога. */
-    public enum OriginFilter {
-        ALL("ALL"),
-        LOCAL("LOCAL ONLY"),
-        SUBSCRIBED("SUBSCRIBED");
-
-        final String label;
-
-        OriginFilter(String label) {
-            this.label = label;
         }
     }
 
@@ -151,6 +139,8 @@ public class HubState implements State {
             .withZone(ZoneId.systemDefault());
     private static final double CARD_W = 342, CARD_BAND_H = 139;
     private static final double CARD_MIN_W = 300, CARD_MAX_W = 430, CARD_GAP = 12, CARD_ASPECT = 640.0 / 260.0;
+    /** Толщина рамки карточки неизменна во всех состояниях, чтобы содержимое не сдвигалось. */
+    private static final double CARD_BORDER_W = 2.5;
     private static final double DETAIL_W = 318, DETAIL_BAND_H = 129;
     private static final double SIDE_W = 248, DETAIL_PANE_W = 372;
     private static final double EDITOR_W = 1560, EDITOR_H = 920;
@@ -192,8 +182,6 @@ public class HubState implements State {
     private LibraryIndex index;
     private Area area = Area.LIBRARY;
     private KindFilter kindFilter = KindFilter.ALL;
-    private OriginFilter originFilter = OriginFilter.ALL;
-    private boolean updatesOnly = false;
     private String query = "";
     private String selectedKey = null;
     private String busyKey = null;
@@ -202,8 +190,6 @@ public class HubState implements State {
     private String notice = "";
     private boolean noticeError = false;
     private String deleteArmedKey = null;
-    private String resetArmedKey = null;
-    private String unsubscribeArmedKey = null;
     private boolean newMapForm = false;
     private String renameKey = null;
     private double savedScrollV = 0;
@@ -234,8 +220,6 @@ public class HubState implements State {
     // Запоминаем состояние библиотеки между заходами в карту (ESC из редактора карты возвращает сюда же).
     private static Area lastArea = Area.LIBRARY;
     private static KindFilter lastKindFilter = KindFilter.ALL;
-    private static OriginFilter lastOriginFilter = OriginFilter.ALL;
-    private static boolean lastUpdatesOnly = false;
     private static String lastQuery = "";
     private static String lastSelectedKey = null;
     private static double lastScrollV = 0;
@@ -263,14 +247,6 @@ public class HubState implements State {
     private final Map<Area, Button> areaButtons = new EnumMap<>(Area.class);
     private final Map<Area, Label> areaCounts = new EnumMap<>(Area.class);
     private final Map<KindFilter, Button> chipButtons = new EnumMap<>(KindFilter.class);
-    private final Map<OriginFilter, Button> originChipButtons = new EnumMap<>(OriginFilter.class);
-    private HBox originRow;
-    private HBox originChipsBox;
-    private Label originCaption;
-    private HBox contextRow;
-    private Button updatesChipButton;
-    private int totalUpdates = 0;
-    private int scopeUpdates = 0;
     private FlowPane cardsPane;
     private VBox cardsHost;
     private ScrollPane cardsScroll;
@@ -297,8 +273,6 @@ public class HubState implements State {
         if (hasLastLibraryState) {
             area = lastArea == null ? Area.LIBRARY : lastArea;
             kindFilter = lastKindFilter == null ? KindFilter.ALL : lastKindFilter;
-            originFilter = lastOriginFilter == null ? OriginFilter.ALL : lastOriginFilter;
-            updatesOnly = lastUpdatesOnly;
             query = lastQuery == null ? "" : lastQuery;
             selectedKey = lastSelectedKey;
             savedScrollV = lastScrollV;
@@ -317,10 +291,6 @@ public class HubState implements State {
 
     public KindFilter getKindFilter() {
         return kindFilter;
-    }
-
-    public OriginFilter getOriginFilter() {
-        return originFilter;
     }
 
     public String getQuery() {
@@ -392,12 +362,6 @@ public class HubState implements State {
         areaButtons.clear();
         areaCounts.clear();
         chipButtons.clear();
-        originChipButtons.clear();
-        originRow = null;
-        originChipsBox = null;
-        originCaption = null;
-        contextRow = null;
-        updatesChipButton = null;
         headerTitle = headerSubtitle = onlineDot = onlineText = syncText = noticeLabel = null;
         refreshBtn = updateBtn = newMapNavBtn = null;
         adminNavBtn = null;
@@ -466,8 +430,6 @@ public class HubState implements State {
             rememberScroll();
             lastArea = area;
             lastKindFilter = kindFilter;
-            lastOriginFilter = originFilter;
-            lastUpdatesOnly = updatesOnly;
             lastQuery = query == null ? "" : query;
             lastSelectedKey = selectedKey;
             lastScrollV = savedScrollV;
@@ -635,7 +597,7 @@ public class HubState implements State {
 
         VBox legend = new VBox(6);
         legend.getChildren().add(originLegendRow("LOCAL", true, "only on this PC"));
-        legend.getChildren().add(originLegendRow("ONLINE", false, "catalog & updates"));
+        legend.getChildren().add(originLegendRow("ONLINE", false, "online catalog"));
         legend.setPadding(new Insets(12, 0, 10, 4));
         side.getChildren().add(legend);
 
@@ -755,8 +717,8 @@ public class HubState implements State {
         b.setAlignment(Pos.CENTER_LEFT);
         b.setFocusTraversable(false);
         b.setTooltip(new Tooltip(a == Area.LIBRARY
-                ? "Files on this PC: independent local files and subscribed copies"
-                : "Online catalog: download a local copy (not linked) or subscribe for updates"));
+                ? "Local files on this PC, including downloaded catalog items"
+                : "Online catalog: download a local copy to My library"));
         b.setOnAction(e -> {
             if (publishBusy || adminBusy) return;
             if (area == a && !isPanelOpen()) return;
@@ -841,45 +803,7 @@ public class HubState implements State {
         HBox row2 = new HBox(10, chips);
         row2.setAlignment(Pos.CENTER_LEFT);
 
-        originCaption = UiKit.label("ORIGIN", Color.web(colors.getGrid(), 0.62), 10.5, true);
-        originChipsBox = new HBox(6);
-        originChipsBox.setAlignment(Pos.CENTER_LEFT);
-        for (OriginFilter of : OriginFilter.values()) {
-            Button chip = new Button(of.label + " 0");
-            chip.setFocusTraversable(false);
-            chip.setOnAction(e -> {
-                if (!updatesOnly && originFilter == of) return;
-                originFilter = of;
-                updatesOnly = false;
-                setNotice("", false);
-                onFilterChanged();
-            });
-            chip.setOnMouseEntered(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, true); });
-            chip.setOnMouseExited(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, false); });
-            chip.setOnMousePressed(e -> { if (updatesOnly || originFilter != of) applyPressedChipStyle(chip, 11.5, "5 12 5 12", "14, 14", 27); });
-            chip.setOnMouseReleased(e -> { if (updatesOnly || originFilter != of) applyOriginChipStyle(chip, of, false, chip.isHover()); });
-            originChipButtons.put(of, chip);
-            originChipsBox.getChildren().add(chip);
-        }
-        updatesChipButton = new Button("UPDATES 0");
-        updatesChipButton.setFocusTraversable(false);
-        updatesChipButton.setTooltip(new Tooltip("Show only subscribed items with updates available"));
-        updatesChipButton.setOnAction(e -> {
-            if (scopeUpdates == 0 && !updatesOnly) return;
-            updatesOnly = !updatesOnly;
-            setNotice("", false);
-            onFilterChanged();
-        });
-        updatesChipButton.setOnMouseEntered(e -> { if (!updatesOnly) applyUpdatesChipStyle(false, true); });
-        updatesChipButton.setOnMouseExited(e -> { if (!updatesOnly) applyUpdatesChipStyle(false, false); });
-        updatesChipButton.setOnMousePressed(e -> { if (!updatesOnly) applyPressedChipStyle(updatesChipButton, 11.5, "5 12 5 12", "14, 14", 27); });
-        updatesChipButton.setOnMouseReleased(e -> { if (!updatesOnly) applyUpdatesChipStyle(false, updatesChipButton.isHover()); });
-        contextRow = new HBox(10);
-        contextRow.setAlignment(Pos.CENTER_LEFT);
-        contextRow.setVisible(false);
-        contextRow.setManaged(false);
-
-        VBox top = new VBox(10, row1, row2, contextRow);
+        VBox top = new VBox(10, row1, row2);
         top.setPadding(new Insets(16, 20, 12, 20));
         top.setStyle("-fx-border-color: " + UiKit.rgba(grid, 0.12) + "; -fx-border-width: 0 0 1 0;");
         main.setTop(top);
@@ -952,14 +876,14 @@ public class HubState implements State {
 
     /**
      * Цвет активного фильтра типа совпадает с цветом маркера и фона карточек этого типа:
-     * MAPS — bridge, CIRCUITS — signal_on, SCRIPTS — not, PACKS — power; ALL — нейтральный ink.
+     * MAPS — bridge, CIRCUITS — signal_on, SCRIPTS — or, PACKS — background (неброский); ALL — нейтральный ink.
      */
     private Color chipAccent(KindFilter k) {
         switch (k) {
             case MAPS: return bridge;
             case CIRCUITS: return signal;
-            case SCRIPTS: return Color.web(colors.getNot());
-            case PACKS: return power;
+            case SCRIPTS: return parseColor(colors.getOr(), signal);
+            case PACKS: return bg;
             default: return grid;
         }
     }
@@ -977,20 +901,6 @@ public class HubState implements State {
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
-    /** Фильтр происхождения нейтральный: цвет зарезервирован только за типом контента. */
-    private void applyOriginChipStyle(Button b, OriginFilter of, boolean active, boolean hover) {
-        Color accent = grid;
-        String bgCol = active ? UiKit.toHex(accent) : (hover ? UiKit.toHex(soft(accent, 0.88)) : "transparent");
-        String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(grid);
-        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, 0.36);
-        b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 11.5px; -fx-font-weight: bold;"
-                + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
-                + "-fx-background-radius: 14; -fx-border-radius: 14; -fx-border-width: 1.3;"
-                + "-fx-border-color: " + border + "; -fx-padding: 5 12 5 12; -fx-cursor: hand;"
-                + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: 27;"
-                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
-    }
-
     /** Нажатие нейтральное, чтобы красный цвет не путался с типом TEXTURE PACK. */
     private void applyPressedChipStyle(Button b, double fontSize, String padding, String radius, double height) {
         b.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: " + fontSize + "px; -fx-font-weight: bold;"
@@ -1001,28 +911,11 @@ public class HubState implements State {
                 + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
     }
 
-    /** Фильтр-переключатель «UPDATES»: нейтральный, чтобы не совпадать по цвету с TEXTURE PACK. */
-    private void applyUpdatesChipStyle(boolean active, boolean hover) {
-        Color accent = grid;
-        String bgCol = active ? UiKit.toHex(accent) : (hover ? UiKit.toHex(soft(accent, 0.88)) : "transparent");
-        String fgCol = active ? UiKit.toHex(contrastOn(accent)) : UiKit.toHex(grid);
-        String border = active ? UiKit.toHex(accent) : UiKit.rgba(accent, 0.38);
-        updatesChipButton.setStyle("-fx-font-family: 'Monospaced'; -fx-font-size: 11.5px; -fx-font-weight: bold;"
-                + "-fx-background-color: " + bgCol + "; -fx-text-fill: " + fgCol + ";"
-                + "-fx-background-radius: 14; -fx-border-radius: 14; -fx-border-width: 1.3;"
-                + "-fx-border-color: " + border + "; -fx-padding: 5 12 5 12; -fx-cursor: hand;"
-                + "-fx-min-width: 0; -fx-min-height: 0; -fx-pref-height: 27;"
-                + "-fx-focus-color: transparent; -fx-faint-focus-color: transparent; -fx-background-insets: 0;");
-    }
-
     // ============================================================
     // Фильтрация и выбор
     // ============================================================
 
-    /**
-     * Иерархия фильтров: раздел -> тип -> нижний фильтр (происхождение в My library или UPDATES).
-     * Верхний уровень ограничивает нижний, но сам от него не зависит.
-     */
+    /** Фильтры: раздел (My library / Online) -> тип -> поиск. */
     private List<LibraryEntry> visibleEntries() {
         List<LibraryEntry> out = new ArrayList<>();
         if (index == null) return out;
@@ -1030,11 +923,6 @@ public class HubState implements State {
             if (!matchesArea(e, area)) continue;
             if (!matchesKind(e, kindFilter)) continue;
             if (!matchesQuery(e)) continue;
-            if (updatesOnly) {
-                if (e.status != LibraryEntry.Status.UPDATE) continue;
-            } else if (!matchesOrigin(e)) {
-                continue;
-            }
             out.add(e);
         }
         return out;
@@ -1044,14 +932,6 @@ public class HubState implements State {
         if (a == Area.ONLINE) return e.item != null;
         if (a == Area.LIBRARY) return e.isLocal();
         return false;
-    }
-
-    /** Подфильтр происхождения действует только внутри My library. */
-    private boolean matchesOrigin(LibraryEntry e) {
-        if (area != Area.LIBRARY) return true;
-        if (originFilter == OriginFilter.LOCAL) return e.item == null;
-        if (originFilter == OriginFilter.SUBSCRIBED) return e.item != null;
-        return true;
     }
 
     private boolean matchesKind(LibraryEntry e, KindFilter k) {
@@ -1084,9 +964,7 @@ public class HubState implements State {
         if (e == null) return false;
         boolean inArea = (area == Area.ONLINE && e.item != null)
                 || (area == Area.LIBRARY && e.isLocal());
-        if (!inArea || !matchesKind(e, kindFilter) || !matchesQuery(e)) return false;
-        if (updatesOnly) return e.status == LibraryEntry.Status.UPDATE;
-        return matchesOrigin(e);
+        return inArea && matchesKind(e, kindFilter) && matchesQuery(e);
     }
 
     private void ensureSelection() {
@@ -1128,8 +1006,6 @@ public class HubState implements State {
         if (key == null || !key.equals(selectedKey)) {
             setNotice("", false);
             deleteArmedKey = null;
-            resetArmedKey = null;
-            unsubscribeArmedKey = null;
             catalogRemoveArmedKey = null;
         }
         selectedKey = key;
@@ -1172,7 +1048,7 @@ public class HubState implements State {
         if (headerTitle == null || mode != Mode.LIBRARY) return;
         headerTitle.setText(area.title);
         int shown = visibleEntries().size();
-        int libTotal = 0, onlineTotal = 0, updTotal = 0;
+        int libTotal = 0, onlineTotal = 0;
         int[] libKind = new int[KindFilter.values().length];
         int[] onlineKind = new int[KindFilter.values().length];
         if (index != null) {
@@ -1185,12 +1061,10 @@ public class HubState implements State {
                     onlineTotal++;
                     for (KindFilter k : KindFilter.values()) if (matchesKind(e, k)) onlineKind[k.ordinal()]++;
                 }
-                if (e.status == LibraryEntry.Status.UPDATE) updTotal++;
             }
         }
-        totalUpdates = updTotal;
 
-        // Верхний уровень: раздел (сайдбар) -> тип (чипы типов). Счётчики не зависят от нижних фильтров.
+        // Счётчики разделов и типов всегда общие и не зависят от выбранного фильтра/поиска.
         setCount(Area.LIBRARY, libTotal);
         setCount(Area.ONLINE, onlineTotal);
         int[] kindCounts = area == Area.LIBRARY ? libKind : onlineKind;
@@ -1201,53 +1075,11 @@ public class HubState implements State {
             applyChipStyle(chip, kindFilter == k, false, chipAccent(k));
         }
 
-        // Нижний уровень считается внутри выбранного раздела и типа: тип влияет на происхождение/обновления,
-        // но происхождение, UPDATES и поиск не меняют счётчики типов и разделов.
-        int scopeAll = 0, scopeLocal = 0, scopeSub = 0, scopeUpd = 0;
-        if (index != null) {
-            for (LibraryEntry e : index.entries) {
-                if (!matchesArea(e, area) || !matchesKind(e, kindFilter)) continue;
-                scopeAll++;
-                if (e.item == null) scopeLocal++; else scopeSub++;
-                if (e.status == LibraryEntry.Status.UPDATE) scopeUpd++;
-            }
-        }
-        scopeUpdates = scopeUpd;
-        if (area == Area.LIBRARY) {
-            int[] originCounts = {scopeAll, scopeLocal, scopeSub};
-            for (OriginFilter of : OriginFilter.values()) {
-                Button chip = originChipButtons.get(of);
-                if (chip == null) continue;
-                chip.setText(of.label + " " + originCounts[of.ordinal()]);
-                applyOriginChipStyle(chip, of, !updatesOnly && originFilter == of, false);
-            }
-        }
-        boolean showUpdatesChip = scopeUpd > 0 || updatesOnly;
-        if (updatesChipButton != null) {
-            updatesChipButton.setText("UPDATES " + scopeUpd);
-            updatesChipButton.setVisible(showUpdatesChip);
-            updatesChipButton.setManaged(showUpdatesChip);
-            applyUpdatesChipStyle(updatesOnly, false);
-        }
-        if (contextRow != null) {
-            contextRow.getChildren().clear();
-            if (area == Area.LIBRARY) {
-                contextRow.getChildren().addAll(originCaption, originChipsBox);
-                if (showUpdatesChip) contextRow.getChildren().add(UiKit.spacer());
-            }
-            if (showUpdatesChip) contextRow.getChildren().add(updatesChipButton);
-            boolean show = !contextRow.getChildren().isEmpty();
-            contextRow.setVisible(show);
-            contextRow.setManaged(show);
-        }
-
         // Шапка: общее число раздела (не зависит от фильтров) + сколько показано сейчас.
         String areaTotalText = area == Area.LIBRARY
                 ? libTotal + (libTotal == 1 ? " local file" : " local files")
                 : onlineTotal + (onlineTotal == 1 ? " catalog item" : " catalog items");
-        boolean filtered = kindFilter != KindFilter.ALL || updatesOnly
-                || (area == Area.LIBRARY && originFilter != OriginFilter.ALL)
-                || (query != null && !query.isEmpty());
+        boolean filtered = kindFilter != KindFilter.ALL || (query != null && !query.isEmpty());
         headerSubtitle.setText(filtered ? areaTotalText + "   \u00B7   showing " + shown : areaTotalText);
 
         styleAreaButtons();
@@ -1394,85 +1226,14 @@ public class HubState implements State {
                     if (searchField != null) searchField.clear();
                     query = "";
                     kindFilter = KindFilter.ALL;
-                    originFilter = OriginFilter.ALL;
-                    updatesOnly = false;
                     onFilterChanged();
                 });
                 stateBox.getChildren().addAll(t, s, b);
             } else if (!hasCatalog && !catalogLoading && area == Area.ONLINE) {
                 addOfflineState();
-            } else if (updatesOnly) {
-                boolean none = totalUpdates == 0;
-                Label t = UiKit.label(none ? "Everything is up to date" : "No updates of this type", grid, 17, true);
-                Label s = UiKit.label(none
-                                ? "Subscribed items appear here when the catalog has a newer version."
-                                : "Other types have updates available. Show all updates or pick another type.",
-                        Color.web(colors.getGrid(), 0.58), 11.5, false);
-                s.setWrapText(true);
-                s.setMaxWidth(390);
-                s.setTextAlignment(TextAlignment.CENTER);
-                if (none) {
-                    Button b = UiKit.smallButton("SHOW ALL ITEMS", colors, UiKit.ButtonKind.SECONDARY);
-                    b.setOnAction(e -> {
-                        if (searchField != null) searchField.clear();
-                        query = "";
-                        kindFilter = KindFilter.ALL;
-                        originFilter = OriginFilter.ALL;
-                        updatesOnly = false;
-                        onFilterChanged();
-                    });
-                    stateBox.getChildren().addAll(t, s, b);
-                } else {
-                    Button b = UiKit.smallButton("SHOW ALL TYPES", colors, UiKit.ButtonKind.SECONDARY);
-                    b.setOnAction(e -> {
-                        kindFilter = KindFilter.ALL;
-                        onFilterChanged();
-                    });
-                    stateBox.getChildren().addAll(t, s, b);
-                }
             } else if (area == Area.LIBRARY) {
                 boolean offlineError = !hasCatalog && !catalogLoading;
-                if (originFilter == OriginFilter.LOCAL) {
-                    Label t = UiKit.label("No local-only items here", grid, 17, true);
-                    Label s = UiKit.label("No independent local files match the current filters. Try another type or show all items.",
-                            Color.web(colors.getGrid(), 0.58), 11.5, false);
-                    s.setWrapText(true);
-                    s.setMaxWidth(390);
-                    s.setTextAlignment(TextAlignment.CENTER);
-                    Button all = UiKit.smallButton("SHOW ALL ITEMS", colors, UiKit.ButtonKind.SECONDARY);
-                    all.setOnAction(e -> {
-                        if (searchField != null) searchField.clear();
-                        query = "";
-                        kindFilter = KindFilter.ALL;
-                        originFilter = OriginFilter.ALL;
-                        updatesOnly = false;
-                        onFilterChanged();
-                    });
-                    Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
-                    nb.setOnAction(e -> showNewMapForm());
-                    HBox row = new HBox(8, all, nb);
-                    row.setAlignment(Pos.CENTER);
-                    stateBox.getChildren().addAll(t, s, row);
-                } else if (originFilter == OriginFilter.SUBSCRIBED) {
-                    Label t = UiKit.label("No subscribed items here", grid, 17, true);
-                    Label s = UiKit.label("Open Online and press SUBSCRIBE to follow updates — or DOWNLOAD for an independent local copy.",
-                            Color.web(colors.getGrid(), 0.58), 11.5, false);
-                    s.setWrapText(true);
-                    s.setMaxWidth(390);
-                    s.setTextAlignment(TextAlignment.CENTER);
-                    Button online = UiKit.smallButton("BROWSE ONLINE", colors, UiKit.ButtonKind.SECONDARY);
-                    online.setOnAction(e -> {
-                        originFilter = OriginFilter.ALL;
-                        updatesOnly = false;
-                        area = Area.ONLINE;
-                        onFilterChanged();
-                    });
-                    Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
-                    nb.setOnAction(e -> showNewMapForm());
-                    HBox row = new HBox(8, online, nb);
-                    row.setAlignment(Pos.CENTER);
-                    stateBox.getChildren().addAll(t, s, row);
-                } else if (offlineError && kindFilter == KindFilter.ALL) {
+                if (offlineError && kindFilter == KindFilter.ALL) {
                     addOfflineState();
                     Button nb = UiKit.smallButton("+ NEW MAP", colors, UiKit.ButtonKind.PRIMARY);
                     nb.setOnAction(e -> showNewMapForm());
@@ -1495,7 +1256,6 @@ public class HubState implements State {
                     s.setTextAlignment(TextAlignment.CENTER);
                     Button online = UiKit.smallButton("BROWSE ONLINE", colors, UiKit.ButtonKind.SECONDARY);
                     online.setOnAction(e -> {
-                        originFilter = OriginFilter.ALL;
                         area = Area.ONLINE;
                         onFilterChanged();
                     });
@@ -1556,7 +1316,6 @@ public class HubState implements State {
             Button lib = UiKit.smallButton("OPEN MY LIBRARY", colors, UiKit.ButtonKind.SECONDARY);
             lib.setOnAction(e -> {
                 area = Area.LIBRARY;
-                originFilter = OriginFilter.ALL;
                 onFilterChanged();
             });
             HBox row = new HBox(8, retry, lib);
@@ -1593,10 +1352,7 @@ public class HubState implements State {
             return new PrimaryAction("WORKING...", true, true, null);
         }
         if (e.status == LibraryEntry.Status.AVAILABLE) {
-            return new PrimaryAction("DOWNLOAD", true, anyBusy, () -> requestDownloadLocal(e));
-        }
-        if (e.status == LibraryEntry.Status.UPDATE) {
-            return new PrimaryAction("UPDATE", true, anyBusy, () -> requestDownload(e));
+            return new PrimaryAction("DOWNLOAD", true, anyBusy, () -> requestDownload(e));
         }
         boolean blocked = anyBusy;
         switch (e.kind) {
@@ -1612,10 +1368,6 @@ public class HubState implements State {
                 }
                 return new PrimaryAction("APPLY", false, blocked, () -> applyTexturePack(e));
         }
-    }
-
-    private static boolean isSubscribed(LibraryEntry e) {
-        return e != null && e.item != null && e.isLocal();
     }
 
     private double effectiveBusyProgress(LibraryEntry e) {
@@ -1638,14 +1390,15 @@ public class HubState implements State {
         boolean busy = e.key.equals(busyKey) || e.key.equals(catalogBusyKey);
         final double cw = cardWidth;
         final double bh = cardBandH;
-        final double inner = cw - 28;
+        final double contentW = cw - 2 * CARD_BORDER_W;
+        final double inner = contentW - 26;
 
         VBox card = new VBox(0);
         card.setPrefWidth(cw);
         card.setMinWidth(cw);
         card.setMaxWidth(cw);
 
-        Canvas band = buildBand(e, cw, bh);
+        Canvas band = buildBand(e, contentW, bh);
         VBox body = new VBox(6);
         body.setPadding(new Insets(11, 13, 11, 13));
 
@@ -1667,10 +1420,13 @@ public class HubState implements State {
 
         Label stats = UiKit.label(statsLine(e), Color.web(colors.getGrid(), 0.70), 11.5, true);
         stats.setWrapText(false);
+        stats.setMaxWidth(inner);
+        stats.setTextOverrun(javafx.scene.control.OverrunStyle.ELLIPSIS);
 
         HBox footer = new HBox(8);
         footer.setAlignment(Pos.CENTER_LEFT);
         footer.setPadding(new Insets(3, 0, 0, 0));
+        footer.setMaxWidth(inner);
         Node badge = statusBadge(e);
         if (badge != null) footer.getChildren().add(badge);
         footer.getChildren().add(UiKit.spacer());
@@ -1689,21 +1445,13 @@ public class HubState implements State {
             boolean dis = busyKey != null || catalogBusyKey != null || publishBusy;
             Button dl = UiKit.smallButton("DOWNLOAD", colors, UiKit.ButtonKind.PRIMARY, 12.5, 30);
             dl.setDisable(dis);
-            dl.setTooltip(new Tooltip("Save a local copy — independent, no subscription"));
+            dl.setTooltip(new Tooltip("Download a local copy to My library"));
             dl.setOnAction(ev -> {
-                ev.consume();
-                if (selectedKey == null || !selectedKey.equals(e.key)) selectKey(e.key);
-                requestDownloadLocal(e);
-            });
-            Button sub = UiKit.smallButton("SUBSCRIBE", colors, UiKit.ButtonKind.SECONDARY, 12.5, 30);
-            sub.setDisable(dis);
-            sub.setTooltip(new Tooltip("Save a local copy and follow catalog updates"));
-            sub.setOnAction(ev -> {
                 ev.consume();
                 if (selectedKey == null || !selectedKey.equals(e.key)) selectKey(e.key);
                 requestDownload(e);
             });
-            footer.getChildren().addAll(sub, dl);
+            footer.getChildren().add(dl);
         } else {
             PrimaryAction pa = primaryActionFor(e);
             Button act = UiKit.smallButton(pa.label, colors, pa.primary ? UiKit.ButtonKind.PRIMARY : UiKit.ButtonKind.SECONDARY, 12.5, 30);
@@ -1764,8 +1512,7 @@ public class HubState implements State {
         items.add(ContextMenuPopup.Item.info(e.displayTitle().toUpperCase(Locale.ROOT)));
         PrimaryAction pa = primaryActionFor(e);
         if (e.status == LibraryEntry.Status.AVAILABLE) {
-            items.add(new ContextMenuPopup.Item("DOWNLOAD (LOCAL COPY)", () -> requestDownloadLocal(e)));
-            items.add(new ContextMenuPopup.Item("SUBSCRIBE (UPDATES)", () -> requestDownload(e)));
+            items.add(new ContextMenuPopup.Item("DOWNLOAD", () -> requestDownload(e)));
         } else if (e.isLocal()) {
             if (pa.run != null && !pa.disabled) {
                 String lbl = pa.label;
@@ -1773,7 +1520,6 @@ public class HubState implements State {
                 else if ("OPEN".equals(lbl) && e.kind == ContentItem.Kind.CIRCUIT) lbl = "OPEN IN EDITOR";
                 else if ("OPEN".equals(lbl) && e.kind == ContentItem.Kind.SCRIPT) lbl = "OPEN SCRIPT";
                 else if ("APPLY".equals(lbl) && e.kind == ContentItem.Kind.TEXTUREPACK) lbl = "APPLY TEXTURE PACK";
-                else if ("UPDATE".equals(lbl) && e.item != null) lbl = "UPDATE TO v" + e.item.version;
                 items.add(new ContextMenuPopup.Item(lbl, pa.run));
             }
             if (e.kind == ContentItem.Kind.MAP) {
@@ -1786,12 +1532,7 @@ public class HubState implements State {
                 items.add(new ContextMenuPopup.Item(e.builtIn ? "EDIT AS COPY..." : "EDIT TEXTURE PACK...",
                         () -> editTexturePack(e)));
             }
-            if (e.item != null) {
-                items.add(new ContextMenuPopup.Item("RESET TO REPOSITORY", () -> requestReset(e)));
-                items.add(new ContextMenuPopup.Item("SAVE LOCALLY", () -> saveLocalCopy(e)));
-                items.add(ContextMenuPopup.Item.confirm("UNSUBSCRIBE", "CONFIRM UNSUBSCRIBE?",
-                        () -> unsubscribeEntry(e)));
-            } else if (!e.builtIn) {
+            if (!e.builtIn) {
                 items.add(ContextMenuPopup.Item.confirm("DELETE", "CONFIRM DELETE?", () -> deleteEntry(e)));
             }
             if (items.size() == 1) items.add(ContextMenuPopup.Item.info("NO ACTIONS"));
@@ -1819,42 +1560,40 @@ public class HubState implements State {
 
     private String defaultDescription(LibraryEntry e) {
         switch (e.kind) {
-            case MAP: return "Local map \u2014 not subscribed to the catalog";
+            case MAP: return "Local map";
             case CIRCUIT: return e.circuit != null && e.circuit.description != null && !e.circuit.description.trim().isEmpty()
                     ? clip(e.circuit.description, 132) : "Local integrated circuit";
-            case SCRIPT: return "Local script \u2014 not subscribed to the catalog";
+            case SCRIPT: return "Local script";
             default: return "Local texture pack";
         }
     }
 
     /**
      * Фон карточки всегда слегка тонирован цветом её типа (map — bridge, circuit — signal,
-     * script — or, pack — power), чтобы типы легко различались визуально.
+     * script — or, pack — background), чтобы типы легко различались визуально.
      * Выделение добавляет только толстую нейтральную обводку, не подменяя фон и не
      * используя цвет типа (иначе selection путался бы с CIRCUIT/TEXTURE PACK).
      */
     private void applyCardStyle(VBox card, boolean sel, boolean hover) {
         Object accProp = card.getProperties().get("accent");
         Color accent = accProp instanceof Color ? (Color) accProp : signal;
+        // Толщина рамки всегда одинаковая: hover/selection меняют только цвет, поэтому
+        // содержимое карточки не сдвигается и превью не выезжает за её пределы.
         String border;
-        String width;
         String fill;
         if (sel) {
             border = UiKit.toHex(grid);
-            width = "2.75";
             fill = UiKit.toHex(soft(accent, 0.92));
         } else if (hover) {
-            border = UiKit.rgba(grid, 0.55);
-            width = "1.8";
+            border = UiKit.rgba(grid, 0.62);
             fill = UiKit.toHex(soft(accent, 0.90));
         } else {
             border = UiKit.rgba(grid, 0.24);
-            width = "1.4";
             fill = UiKit.toHex(soft(accent, 0.92));
         }
         card.setStyle("-fx-background-color: " + fill + ";"
-                + "-fx-border-color: " + border + "; -fx-border-width: " + width + ";"
-                + "-fx-border-radius: 9; -fx-background-radius: 9; -fx-cursor: hand;");
+                + "-fx-border-color: " + border + "; -fx-border-width: 2.5;"
+                + "-fx-border-radius: 10; -fx-background-radius: 10; -fx-cursor: hand;");
     }
 
     private void applyCardPressedStyle(VBox card) {
@@ -1862,7 +1601,7 @@ public class HubState implements State {
         Color accent = accProp instanceof Color ? (Color) accProp : signal;
         card.setStyle("-fx-background-color: " + UiKit.toHex(soft(accent, 0.86)) + ";"
                 + "-fx-border-color: " + UiKit.toHex(grid) + "; -fx-border-width: 2.5;"
-                + "-fx-border-radius: 9; -fx-background-radius: 9; -fx-cursor: hand;");
+                + "-fx-border-radius: 10; -fx-background-radius: 10; -fx-cursor: hand;");
     }
 
     private String progressText() {
@@ -1872,15 +1611,16 @@ public class HubState implements State {
 
     /**
      * Цвет типа — строго цвет соответствующего блока активной темы: MAP — bridge,
-     * CIRCUIT — signal_on, SCRIPT — or, TEXTURE PACK — power. Цвет peg закреплён за
-     * онлайн-происхождением (лента ONLINE, ● SUBSCRIBED, CONNECTED) и типам не выдаётся.
+     * CIRCUIT — signal_on, SCRIPT — or, TEXTURE PACK — background (неброский, сливается
+     * с фоном). Цвет peg закреплён за онлайн-признаками (лента ONLINE, ● DOWNLOADED,
+     * CONNECTED) и типам не выдаётся.
      */
     private Color accentFor(ContentItem.Kind kind) {
         switch (kind) {
             case MAP: return bridge;
             case CIRCUIT: return signal;
             case SCRIPT: return parseColor(colors.getOr(), signal);
-            default: return power;
+            default: return bg;
         }
     }
 
@@ -1894,10 +1634,9 @@ public class HubState implements State {
     }
 
     /**
-     * Статусные маркеры — отдельное семейство: контурная плашка с символом, а не сплошная
-     * цветная плашка типа. Поэтому «UPDATE AVAILABLE» (нейтральный ↑) не путается
-     * с красным TEXTURE PACK, а SUBSCRIBED (зелёный контур с ●) — с типом или происхождением.
-     * Текст плашки остаётся прежним, символ добавляется как graphic.
+     * Статусный маркер — контурная плашка с символом, а не сплошная цветная плашка типа.
+     * В Online скачанный элемент получает ● DOWNLOADED цветом peg; в My library статусов нет,
+     * потому что там лежат только локальные файлы.
      */
     private Label badge(String text, String glyph, Color accent) {
         Color fill = soft(accent, 0.90);
@@ -1920,14 +1659,10 @@ public class HubState implements State {
     }
 
     private Node statusBadge(LibraryEntry e) {
-        switch (e.status) {
-            case UPDATE: return badge("UPDATE AVAILABLE", "\u2191", grid);
-            case INSTALLED: return badge("SUBSCRIBED", "\u25CF", peg);
-            case INSTALLED_MODIFIED: return badge("SUBSCRIBED \u00B7 MODIFIED", "\u25CF", grid);
-            default:
-                // Чисто локальный файл и неподписанный онлайн-элемент различаются плашкой на превью.
-                return null;
+        if (area == Area.ONLINE && e != null && e.item != null && e.isLocal()) {
+            return badge("DOWNLOADED", "\u25CF", peg);
         }
+        return null;
     }
 
     private int scriptLines(LibraryEntry e) {
@@ -1997,8 +1732,9 @@ public class HubState implements State {
     // Превью-полоса
     // ============================================================
 
-    private static boolean isLocalOrigin(LibraryEntry e) {
-        return e.item == null;
+    /** Лента LOCAL у всего, что показывается в My library; в Online — лента ONLINE. */
+    private boolean isLocalOrigin(LibraryEntry e) {
+        return area == Area.LIBRARY;
     }
 
     private Canvas buildBand(LibraryEntry e, double w, double h) {
@@ -2006,6 +1742,17 @@ public class HubState implements State {
         GraphicsContext gc = c.getGraphicsContext2D();
         boolean localOrigin = isLocalOrigin(e);
         Image local = LibraryPreviewRenderer.get(e);
+        if (e.kind == ContentItem.Kind.TEXTUREPACK) {
+            // Превью текстурпака всегда рисуем сами: только блоки пака в его цветах на сетке.
+            // PNG-превью каталога может содержать старую палитру-образцы цветов, поэтому его не берём.
+            if (local != null) {
+                drawPreviewImage(gc, local, w, h);
+            } else {
+                drawOnlinePackBand(gc, e, w, h);
+            }
+            drawOriginRibbon(gc, w, h, localOrigin);
+            return c;
+        }
         if (local != null) {
             drawPreviewImage(gc, local, w, h);
         } else {
@@ -2060,6 +1807,29 @@ public class HubState implements State {
         }
         drawOriginRibbon(gc, w, h, localOrigin);
         return c;
+    }
+
+    /**
+     * Превью доступного онлайн-текстурпака (без локальной копии): только блоки на сетке
+     * в цветах пака. Спрайты подгружаются из кэша/каталога по одному; пока спрайт не
+     * загружен, показывается силуэт блока Classic в цвете пака — без цветовых прямоугольников.
+     */
+    private void drawOnlinePackBand(GraphicsContext gc, LibraryEntry e, double w, double h) {
+        ContentItem item = e.item;
+        List<String> sprites = LibraryIndex.orderedSprites(e.packSprites);
+        Runnable paint = () -> LibraryPreviewRenderer.drawPackBlocks(gc, w, h, e.packColors, sprites, spr -> {
+            Image img = item == null ? null : ContentPreviewLoader.getSprite(item, spr);
+            return img != null ? img : LibraryPreviewRenderer.defaultSpriteImage(spr);
+        });
+        paint.run();
+        if (item == null) return;
+        for (String spr : sprites) {
+            if (ContentPreviewLoader.getSprite(item, spr) != null) continue;
+            ContentPreviewLoader.requestSprite(item, spr, img -> {
+                paint.run();
+                drawOriginRibbon(gc, w, h, isLocalOrigin(e));
+            });
+        }
     }
 
     /**
@@ -2120,50 +1890,20 @@ public class HubState implements State {
     private void drawBand(GraphicsContext gc, LibraryEntry e, double w, double h) {
         gc.clearRect(0, 0, w, h);
         if (e.kind == ContentItem.Kind.TEXTUREPACK) {
-            Color pbg = parseColor(e.packColors.get("background"), bg);
-            Color pgrid = parseColor(e.packColors.get("grid"), grid);
-            Color parrow = parseColor(e.packColors.get("arrow"), grid);
-            Color pbridge = parseColor(e.packColors.get("bridge"), bridge);
-            Color pnot = parseColor(e.packColors.get("not"), power);
-            Color ppower = parseColor(e.packColors.get("power"), power);
-            Color psig = parseColor(e.packColors.get("signal_on"), signal);
-            Color ppeg = parseColor(e.packColors.get("peg"), peg);
-            gc.setFill(pbg);
-            gc.fillRoundRect(0, 0, w, h, 10, 10);
-            gc.setStroke(Color.color(pgrid.getRed(), pgrid.getGreen(), pgrid.getBlue(), 0.22));
-            gc.setLineWidth(1);
-            double step = Math.max(12, h / 3.0);
-            for (double x = step; x < w; x += step) gc.strokeLine(x, 0, x, h);
-            for (double y = step; y < h; y += step) gc.strokeLine(0, y, w, y);
-            double size = Math.min(26, h * 0.26);
-            double cy = h / 2.0;
-            double startX = Math.max(16, w * 0.16);
-            double gap = size * 1.55;
-            gc.setFill(psig);
-            gc.fillRoundRect(startX - 8, cy - size * 0.95, w * 0.44, size * 1.9, 5, 5);
-            double ax = startX + size * 0.5;
-            gc.setFill(parrow);
-            gc.fillPolygon(new double[]{ax - size * 0.35, ax - size * 0.35, ax + size * 0.55},
-                    new double[]{cy - size * 0.55, cy + size * 0.55, cy}, 3);
-            double bx = startX + size * 0.5 + gap;
-            gc.setFill(pbridge);
-            gc.fillRoundRect(bx - size * 0.5, cy - size * 0.5, size, size, 3, 3);
-            double nx = bx + gap;
-            gc.setFill(pnot);
-            gc.fillPolygon(new double[]{nx, nx + size * 0.55, nx, nx - size * 0.55},
-                    new double[]{cy - size * 0.55, cy, cy + size * 0.55, cy}, 4);
-            double px = nx + gap;
-            gc.setFill(ppeg);
-            gc.fillOval(px - size * 0.42, cy - size * 0.42, size * 0.84, size * 0.84);
-            double wx = px + gap;
-            gc.setFill(ppower);
-            gc.fillRoundRect(wx - size * 0.5, cy - size * 0.5, size, size, 3, 3);
-            gc.setStroke(Color.color(parrow.getRed(), parrow.getGreen(), parrow.getBlue(), 0.55));
-            gc.setLineWidth(2);
-            double lx = Math.min(w - 22, wx + gap * 0.9);
-            gc.strokeLine(lx, cy - size * 0.5, lx + 24, cy - size * 0.5);
-            gc.strokeLine(lx, cy, lx + 24, cy);
-            gc.strokeLine(lx, cy + size * 0.5, lx + 24, cy + size * 0.5);
+            // Только блоки пака на сетке, без цветовых прямоугольников/образцов.
+            gc.save();
+            try {
+                roundRectPath(gc, 0, 0, w, h, 10);
+                gc.clip();
+                List<String> sprites = LibraryIndex.orderedSprites(e.packSprites);
+                ContentItem item = e.item;
+                LibraryPreviewRenderer.drawPackBlocks(gc, w, h, e.packColors, sprites, spr -> {
+                    Image img = item == null ? null : ContentPreviewLoader.getSprite(item, spr);
+                    return img != null ? img : LibraryPreviewRenderer.defaultSpriteImage(spr);
+                });
+            } finally {
+                gc.restore();
+            }
             gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.18));
             gc.setLineWidth(1.5);
             gc.strokeRoundRect(0.75, 0.75, w - 1.5, h - 1.5, 10, 10);
@@ -2347,17 +2087,10 @@ public class HubState implements State {
         if (e.item == null) {
             return "Local file on this PC \u2014 independent of the catalog.";
         }
-        int v = e.item.version;
-        switch (e.status) {
-            case AVAILABLE:
-                return "Online catalog v" + v + " \u2014 DOWNLOAD saves an independent local copy, SUBSCRIBE also brings updates.";
-            case UPDATE:
-                return "Subscribed \u2014 catalog v" + v + " is newer than your local copy.";
-            case INSTALLED_MODIFIED:
-                return "Subscribed \u2014 local copy was edited on this PC; RESET restores catalog v" + v + ".";
-            default:
-                return "Subscribed to catalog v" + v + " \u2014 local copy is up to date; updates arrive here.";
+        if (e.isLocal()) {
+            return "Downloaded from the online catalog \u2014 local file on this PC.";
         }
+        return "Online catalog v" + e.item.version + " \u2014 press DOWNLOAD to save a local copy.";
     }
 
     private String metaText(LibraryEntry e) {
@@ -2367,7 +2100,6 @@ public class HubState implements State {
             parts.add("v" + e.item.version);
             if (e.updated != null && !e.updated.isEmpty()) parts.add(e.updated);
         }
-        if (e.status == LibraryEntry.Status.INSTALLED_MODIFIED || e.localModified) parts.add("changed locally");
         if (e.builtIn) parts.add("built-in");
         return String.join("  \u00B7  ", parts);
     }
@@ -2401,7 +2133,6 @@ public class HubState implements State {
 
         boolean hasLocal = e.isLocal();
         if (hasLocal) {
-            boolean linked = e.item != null;
             if (e.kind == ContentItem.Kind.MAP) {
                 extra.getChildren().add(smallAction("RENAME", false, () -> startRename(e)));
             } else if (e.kind == ContentItem.Kind.CIRCUIT) {
@@ -2415,23 +2146,11 @@ public class HubState implements State {
                     extra.getChildren().add(edit);
                 } else {
                     Button edit = smallAction("EDIT TEXTURE PACK", false, () -> editTexturePack(e));
-                    Tooltip.install(edit, new Tooltip("Open pixel editor: sprites, palette and live block preview"));
+                    Tooltip.install(edit, new Tooltip("Open pixel editor: block colors, sprite shapes and live block preview"));
                     extra.getChildren().add(edit);
                 }
             }
-            if (e.item != null) {
-                boolean armedReset = e.key.equals(resetArmedKey);
-                extra.getChildren().add(smallAction(armedReset ? "CONFIRM RESET?" : "RESET TO REPOSITORY", armedReset,
-                        () -> confirmOrRunReset(e)));
-                Button saveLocal = smallAction("SAVE LOCALLY", false, () -> saveLocalCopy(e));
-                Tooltip.install(saveLocal, new Tooltip("Stop updates and keep this file as an independent local copy"));
-                extra.getChildren().add(saveLocal);
-                boolean armedUnsub = e.key.equals(unsubscribeArmedKey);
-                Button unsub = smallAction(armedUnsub ? "CONFIRM UNSUBSCRIBE?" : "UNSUBSCRIBE", armedUnsub,
-                        () -> confirmOrRunUnsubscribe(e));
-                Tooltip.install(unsub, new Tooltip("Unsubscribe and delete the downloaded local copy; the item stays in Online"));
-                extra.getChildren().add(unsub);
-            } else if (!e.builtIn) {
+            if (!e.builtIn) {
                 boolean armedDelete = e.key.equals(deleteArmedKey);
                 extra.getChildren().add(smallAction(armedDelete ? "CONFIRM DELETE?" : "DELETE", armedDelete,
                         () -> confirmOrRunDelete(e)));
@@ -2453,19 +2172,12 @@ public class HubState implements State {
         if (extra.getChildren().size() > 0) detailFooter.getChildren().add(extra);
 
         if (e.status == LibraryEntry.Status.AVAILABLE) {
-            Button sub = UiKit.button("SUBSCRIBE", colors, UiKit.ButtonKind.SECONDARY, 13, 42);
-            sub.setMaxWidth(Double.MAX_VALUE);
-            HBox.setHgrow(sub, Priority.ALWAYS);
-            sub.setTooltip(new Tooltip("Save a local copy and follow catalog updates"));
-            sub.setOnAction(ev -> requestDownload(e));
             Button dl = UiKit.button("DOWNLOAD \u00B7 " + sizeText(e.size), colors, UiKit.ButtonKind.PRIMARY, 13, 42);
             dl.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(dl, Priority.ALWAYS);
-            dl.setTooltip(new Tooltip("Save a local copy — independent, no subscription"));
-            dl.setOnAction(ev -> requestDownloadLocal(e));
-            HBox row = new HBox(8, sub, dl);
-            row.setAlignment(Pos.CENTER_LEFT);
-            detailFooter.getChildren().add(row);
+            dl.setTooltip(new Tooltip("Download a local copy to My library"));
+            dl.setOnAction(ev -> requestDownload(e));
+            detailFooter.getChildren().add(dl);
             return;
         }
         PrimaryAction pa = primaryActionFor(e);
@@ -2477,9 +2189,6 @@ public class HubState implements State {
             else if ("APPLY".equals(label) && e.kind == ContentItem.Kind.TEXTUREPACK) label = "APPLY TEXTURE PACK";
             else if ("ACTIVE".equals(label) && e.kind == ContentItem.Kind.TEXTUREPACK) label = "ACTIVE TEXTURE PACK";
         }
-        if (e.status == LibraryEntry.Status.UPDATE && e.item != null) {
-            label = "UPDATE TO v" + e.item.version;
-        }
         Button action = UiKit.button(label, colors, UiKit.ButtonKind.PRIMARY, 15, 42);
         action.setMaxWidth(Double.MAX_VALUE);
         if (pa.disabled) {
@@ -2488,38 +2197,6 @@ public class HubState implements State {
             action.setOnAction(ev -> pa.run.run());
         }
         detailFooter.getChildren().add(action);
-    }
-
-    /** Сделать подписанную копию независимой: снять подписку, файл остаётся на ПК. */
-    /**
-     * SAVE LOCALLY — отдельная функция: отписаться от обновлений, но оставить файл на диске
-     * как независимую локальную копию (запись подписки удаляется, файл не трогается).
-     */
-    private void saveLocalCopy(LibraryEntry e) {
-        if (e == null || e.item == null || !e.isLocal() || busyKey != null || catalogBusyKey != null) return;
-        ContentItem item = e.item;
-        String localFile = e.localFile;
-        state.unregister(item.kind, item.id);
-        String localKey = LibraryIndex.localKey(item.kind, localFile);
-        pendingScrollKey = null;
-        selectedKey = null;
-        pendingScrollKey = localKey;
-        reloadIndex(localKey);
-        if (!localKey.equals(selectedKey) || !isVisibleKey(localKey)) {
-            pendingScrollKey = null;
-            selectKeyByKey(localKey);
-            pendingScrollKey = localKey;
-            refreshAll();
-        } else {
-            refreshChrome();
-        }
-        setNotice("Saved \"" + item.displayTitle() + "\" locally \u2014 file stays on this PC as an independent copy; updates stopped", false);
-    }
-
-    /** UNSUBSCRIBE — отдельная функция: снять подписку и удалить скачанную локальную копию; элемент остаётся в Online. */
-    private void unsubscribeEntry(LibraryEntry e) {
-        if (e == null || e.item == null || !e.isLocal() || busyKey != null || catalogBusyKey != null) return;
-        removeLocalEntry(e, true);
     }
 
     private Button smallAction(String text, boolean danger, Runnable run) {
@@ -2531,37 +2208,11 @@ public class HubState implements State {
     private void confirmOrRunDelete(LibraryEntry e) {
         if (!e.key.equals(deleteArmedKey)) {
             deleteArmedKey = e.key;
-            resetArmedKey = null;
-            unsubscribeArmedKey = null;
             refreshDetail();
             return;
         }
         deleteArmedKey = null;
         deleteEntry(e);
-    }
-
-    private void confirmOrRunUnsubscribe(LibraryEntry e) {
-        if (!e.key.equals(unsubscribeArmedKey)) {
-            unsubscribeArmedKey = e.key;
-            deleteArmedKey = null;
-            resetArmedKey = null;
-            refreshDetail();
-            return;
-        }
-        unsubscribeArmedKey = null;
-        unsubscribeEntry(e);
-    }
-
-    private void confirmOrRunReset(LibraryEntry e) {
-        if (!e.key.equals(resetArmedKey)) {
-            resetArmedKey = e.key;
-            deleteArmedKey = null;
-            unsubscribeArmedKey = null;
-            refreshDetail();
-            return;
-        }
-        resetArmedKey = null;
-        requestReset(e);
     }
 
     private void buildNewMapForm() {
@@ -2655,7 +2306,9 @@ public class HubState implements State {
                 state.relink(ContentItem.Kind.MAP, e.localFile, newFile);
                 renameKey = null;
                 setNotice("Renamed map to \"" + raw + "\"", false);
-                reloadIndex(LibraryIndex.localKey(ContentItem.Kind.MAP, newFile));
+                String prefer = e.item != null ? e.item.key()
+                        : LibraryIndex.localKey(ContentItem.Kind.MAP, newFile);
+                reloadIndex(prefer);
             } else {
                 CircuitDefinition d = e.circuit;
                 if (d == null) {
@@ -2679,7 +2332,9 @@ public class HubState implements State {
                 state.relink(ContentItem.Kind.CIRCUIT, oldFile, newFile);
                 renameKey = null;
                 setNotice("Renamed circuit to \"" + raw + "\"", false);
-                reloadIndex(LibraryIndex.localKey(ContentItem.Kind.CIRCUIT, newFile));
+                String prefer = e.item != null ? e.item.key()
+                        : LibraryIndex.localKey(ContentItem.Kind.CIRCUIT, newFile);
+                reloadIndex(prefer);
             }
         };
         Button save = bigPrimaryButton("RENAME", submit);
@@ -3264,12 +2919,12 @@ public class HubState implements State {
                 String lf = "";
                 if (publishFromLocal && !publishLocalFile.isEmpty()
                         && Files.exists(ContentState.pathFor(ne.item.kind, publishLocalFile))) {
-                    // Публикация локального файла: он становится подписанной копией каталога.
+                    // Публикация локального файла: он становится скачанной локальной копией элемента каталога.
                     lf = publishLocalFile;
                 } else if (ne.localPath != null) {
                     lf = ne.localFile;
                 }
-                if (!lf.isEmpty()) state.markInstalled(ne.item, lf);
+                if (!lf.isEmpty()) state.markDownloaded(ne.item, lf);
             }
         } catch (Exception ignored) {
         }
@@ -3280,8 +2935,6 @@ public class HubState implements State {
             pendingScrollKey = null;
             area = Area.ONLINE;
             kindFilter = KindFilter.ALL;
-            originFilter = OriginFilter.ALL;
-            updatesOnly = false;
             pendingScrollKey = res.itemKey;
             reloadIndex(res.itemKey);
             if (!res.itemKey.equals(selectedKey) || !isVisibleKey(res.itemKey)) {
@@ -3305,8 +2958,6 @@ public class HubState implements State {
         if (!e.key.equals(catalogRemoveArmedKey)) {
             catalogRemoveArmedKey = e.key;
             deleteArmedKey = null;
-            resetArmedKey = null;
-            unsubscribeArmedKey = null;
             refreshDetail();
             return;
         }
@@ -3374,8 +3025,6 @@ public class HubState implements State {
                 // После удаления из каталога файл остаётся в My library как независимый локальный.
                 area = Area.LIBRARY;
                 kindFilter = KindFilter.ALL;
-                originFilter = OriginFilter.ALL;
-                updatesOnly = false;
                 pendingScrollKey = prefer;
             }
             reloadIndex(prefer);
@@ -3464,7 +3113,6 @@ public class HubState implements State {
                     : e.kind == ContentItem.Kind.SCRIPT ? "scripts/" : "texturepacks/";
             StringBuilder s = new StringBuilder();
             s.append("data/").append(dir).append(e.localFile).append("  \u00B7  ").append(size);
-            if (e.localModified || e.status == LibraryEntry.Status.INSTALLED_MODIFIED) s.append("  \u00B7  modified locally");
             if (e.kind == ContentItem.Kind.TEXTUREPACK
                     && e.isActiveTexturepack(config.getCurrentTexturepack())) {
                 s.append("  \u00B7  active");
@@ -3975,13 +3623,15 @@ public class HubState implements State {
     }
 
     private void deleteEntry(LibraryEntry e) {
-        if (e == null || !e.isLocal() || e.builtIn || e.item != null || busyKey != null || catalogBusyKey != null) return;
-        removeLocalEntry(e, false);
+        if (e == null || !e.isLocal() || e.builtIn || busyKey != null || catalogBusyKey != null) return;
+        removeLocalEntry(e);
     }
 
-    private void removeLocalEntry(LibraryEntry e, boolean unsubscribe) {
+    private void removeLocalEntry(LibraryEntry e) {
         if (e == null || !e.isLocal() || e.builtIn || busyKey != null || catalogBusyKey != null) return;
-        boolean ok;
+        boolean ok = false;
+        boolean wasActivePack = e.kind == ContentItem.Kind.TEXTUREPACK
+                && e.isActiveTexturepack(config.getCurrentTexturepack());
         if (e.kind == ContentItem.Kind.MAP) {
             ok = MapManager.deleteMap(e.localStem());
         } else if (e.kind == ContentItem.Kind.CIRCUIT) {
@@ -3993,23 +3643,50 @@ public class HubState implements State {
             } catch (Exception ex) {
                 ok = false;
             }
-        } else {
-            ok = false;
+        } else if (e.kind == ContentItem.Kind.TEXTUREPACK) {
+            try {
+                if (e.localPath != null && Files.isDirectory(e.localPath)) {
+                    deleteTree(e.localPath);
+                    ok = !Files.exists(e.localPath);
+                } else if (e.localPath != null) {
+                    // На всякий случай: если на месте папки пака оказался файл.
+                    Files.deleteIfExists(e.localPath);
+                    ok = !Files.exists(e.localPath);
+                }
+            } catch (Exception ex) {
+                ok = false;
+            }
         }
         if (!ok) {
             setNotice("Failed to delete \"" + e.displayTitle() + "\"", true);
             refreshChrome();
             return;
         }
+        // Удалять активный пак можно: сразу переключаемся на встроенный Classic (или другой
+        // локальный Classic, если он есть), чтобы тема не осталась сломанной без файлов пака.
+        boolean restyle = false;
+        if (wasActivePack) {
+            try {
+                SpriteManager.getInstance().changeTexturepack(DefaultTheme.PACK_NAME);
+                config.save();
+                StyleManager.generateCSS();
+                Scene sc = root.getScene();
+                if (sc != null) StyleManager.refresh(sc);
+                restyle = true;
+            } catch (Exception ex) {
+                restyle = false;
+            }
+        }
         boolean linked = e.item != null;
         String keep = linked && area == Area.ONLINE ? e.item.key() : null;
         state.unregisterByLocalFile(e.kind, e.localFile);
         if (e.key.equals(selectedKey)) selectedKey = null;
-        if (unsubscribe) {
-            setNotice("Unsubscribed from \"" + e.displayTitle() + "\" \u2014 local copy removed; item stays online", false);
-        } else {
-            setNotice(linked ? "Deleted local copy \"" + e.displayTitle() + "\" \u2014 item stays online"
-                    : "Deleted \"" + e.displayTitle() + "\"", false);
+        String noticeText = linked ? "Deleted local copy \"" + e.displayTitle() + "\" \u2014 item stays online"
+                : "Deleted \"" + e.displayTitle() + "\"";
+        if (restyle) noticeText += " \u2014 switched to " + DefaultTheme.PACK_NAME;
+        if (restyle) {
+            savedScrollV = cardsScroll == null ? 0 : cardsScroll.getVvalue();
+            initColors();
         }
         if (linked && keep != null && mode == Mode.LIBRARY) {
             pendingScrollKey = null;
@@ -4017,8 +3694,25 @@ public class HubState implements State {
         } else {
             reloadIndex(null);
         }
+        if (restyle) {
+            notice = noticeText;
+            noticeError = false;
+            buildRoot();
+            setNotice(noticeText, false);
+            restoreScrollSoon();
+            return;
+        }
+        setNotice(noticeText, false);
         if (selectedKey == null) {
             fixSelectionAfterDelete();
+        }
+    }
+
+    private static void deleteTree(Path dir) throws IOException {
+        if (dir == null || !Files.exists(dir)) return;
+        try (java.util.stream.Stream<Path> s = Files.walk(dir)) {
+            List<Path> paths = s.sorted(java.util.Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList());
+            for (Path p : paths) Files.deleteIfExists(p);
         }
     }
 
@@ -4031,35 +3725,10 @@ public class HubState implements State {
     }
 
     // ============================================================
-    // Установка / обновление / сброс
+    // Скачивание
     // ============================================================
 
-    /** Скачать локальную копию без привязки к каталогу (не подписка). */
-    private void requestDownloadLocal(LibraryEntry e) {
-        if (e == null || e.item == null) return;
-        ContentItem item = e.item;
-        if (busyKey != null) {
-            setNotice("Please wait for the current download to finish.", false);
-            refreshChrome();
-            return;
-        }
-        ContentState.Conflict cf = state.checkConflict(item);
-        if (cf.alreadyInstalled && !cf.conflict) {
-            setNotice("\"" + item.displayTitle() + "\" is already saved locally", false);
-            refreshChrome();
-            return;
-        }
-        ContentInstaller.ConflictPolicy policy = ContentInstaller.ConflictPolicy.REPLACE;
-        if (cf.conflict) {
-            ConflictChoice choice = askConflict(item, cf);
-            if (choice == ConflictChoice.CANCEL) return;
-            policy = choice == ConflictChoice.KEEP_BOTH
-                    ? ContentInstaller.ConflictPolicy.KEEP_BOTH : ContentInstaller.ConflictPolicy.REPLACE;
-        }
-        startContentTask(item, policy, false, false);
-    }
-
-    /** Скачать и подписаться (или обновить подписанную копию). */
+    /** Скачать элемент каталога в локальный файл. Скачал — значит он локальный. */
     private void requestDownload(LibraryEntry e) {
         if (e == null || e.item == null) return;
         ContentItem item = e.item;
@@ -4068,16 +3737,9 @@ public class HubState implements State {
             refreshChrome();
             return;
         }
-        ContentState.Status st = state.status(item);
-        if (st == ContentState.Status.INSTALLED) {
-            refreshDetail();
-            return;
-        }
         ContentState.Conflict cf = state.checkConflict(item);
-        if (st == ContentState.Status.UPDATE && cf.alreadyInstalled && !cf.conflict) {
-            String lf = cf.existingLocalFile.isEmpty() ? ContentState.defaultLocalFile(item) : cf.existingLocalFile;
-            state.markInstalled(item, lf);
-            setNotice("\"" + item.displayTitle() + "\" is already up to date", false);
+        if (cf.alreadyDownloaded && !cf.conflict) {
+            setNotice("\"" + item.displayTitle() + "\" is already downloaded", false);
             reloadIndex(item.key());
             return;
         }
@@ -4088,33 +3750,16 @@ public class HubState implements State {
             policy = choice == ConflictChoice.KEEP_BOTH
                     ? ContentInstaller.ConflictPolicy.KEEP_BOTH : ContentInstaller.ConflictPolicy.REPLACE;
         }
-        startContentTask(item, policy, false, true);
+        startContentTask(item, policy);
     }
 
-    private void requestReset(LibraryEntry e) {
-        if (e == null || e.item == null) return;
-        if (busyKey != null) {
-            setNotice("Please wait for the current download to finish.", false);
-            refreshChrome();
-            return;
-        }
-        startContentTask(e.item, ContentInstaller.ConflictPolicy.REPLACE, true, true);
-    }
-
-    /** Видимое для тестов действие: скачать/обновить элемент по ключу. */
+    /** Видимое для тестов действие: скачать элемент по ключу. */
     public void requestDownloadByKey(String key) {
         LibraryEntry e = index == null ? null : index.findByKey(key);
         if (e != null) requestDownload(e);
     }
 
-    public void requestResetByKey(String key) {
-        LibraryEntry e = index == null ? null : index.findByKey(key);
-        if (e != null) requestReset(e);
-    }
-
-    private void startContentTask(ContentItem item, ContentInstaller.ConflictPolicy policy, boolean reset,
-                                  boolean subscribe) {
-        final boolean wasSubscribed = state.entryFor(item) != null;
+    private void startContentTask(ContentItem item, ContentInstaller.ConflictPolicy policy) {
         busyKey = item.key();
         busyProgress = 0;
         busyMessage = "Starting...";
@@ -4134,35 +3779,28 @@ public class HubState implements State {
                     if (cardBar != null) cardBar.setProgress(f);
                     if (cardPct != null) cardPct.setText(progressText());
                 });
-                ContentInstaller.Result res;
-                if (reset) {
-                    res = ContentInstaller.resetToRepository(item, listener);
-                } else if (subscribe) {
-                    res = ContentInstaller.install(item, policy, listener);
-                } else {
-                    res = ContentInstaller.installLocal(item, policy, listener);
-                }
+                ContentInstaller.Result res = ContentInstaller.download(item, policy, listener);
                 final String localFile = res == null ? "" : res.localFile;
-                Platform.runLater(() -> onContentTaskSuccess(item, reset, subscribe, wasSubscribed, localFile));
+                Platform.runLater(() -> onContentTaskSuccess(item, localFile));
             } catch (Throwable ex) {
                 Platform.runLater(() -> onContentTaskError(ex));
             }
-        }, "logica-content-install-" + item.id);
+        }, "logica-content-download-" + item.id);
         t.setDaemon(true);
         t.start();
     }
 
-    private void onContentTaskSuccess(ContentItem item, boolean reset, boolean subscribe,
-                                      boolean wasSubscribed, String localFile) {
+    private void onContentTaskSuccess(ContentItem item, String localFile) {
         busyKey = null;
         busyProgress = 1;
-        boolean unlinked = !reset && !subscribe;
         boolean restyle = false;
         if (item.kind == ContentItem.Kind.TEXTUREPACK) {
-            String local = unlinked ? localFile : state.localFileFor(item);
+            String local = state.localFileFor(item);
+            if (local.isEmpty()) local = localFile;
             if (local.equalsIgnoreCase(config.getCurrentTexturepack())) {
                 try {
-                    SpriteManager.getInstance().reloadSprites();
+                    SpriteManager.getInstance().changeTexturepack(local);
+                    config.save();
                     StyleManager.generateCSS();
                     Scene sc = root.getScene();
                     if (sc != null) StyleManager.refresh(sc);
@@ -4171,56 +3809,22 @@ public class HubState implements State {
                 }
             }
         }
-        if (unlinked) {
-            String noticeText = "Downloaded \"" + item.displayTitle() + "\" as a local copy (not subscribed)";
-            String localKey = LibraryIndex.localKey(item.kind, localFile);
-            if (restyle) {
-                rememberScroll();
-                initColors();
-                area = Area.LIBRARY;
-                kindFilter = KindFilter.ALL;
-                originFilter = OriginFilter.ALL;
-                updatesOnly = false;
-                pendingScrollKey = localKey;
-                reloadIndex(localKey);
-                buildRoot();
-                setNotice(noticeText, false);
-                restoreScrollSoon();
-                return;
-            }
-            pendingScrollKey = null;
-            area = Area.LIBRARY;
-            kindFilter = KindFilter.ALL;
-            originFilter = OriginFilter.ALL;
-            updatesOnly = false;
-            pendingScrollKey = localKey;
-            reloadIndex(localKey);
-            if (!localKey.equals(selectedKey) || !isVisibleKey(localKey)) {
-                pendingScrollKey = null;
-                selectKeyByKey(localKey);
-                pendingScrollKey = localKey;
-                refreshAll();
-            } else {
-                refreshChrome();
-            }
-            setNotice(noticeText, false);
-            return;
-        }
-        String noticeText = reset ? "Restored \"" + item.displayTitle() + "\" from the repository"
-                : wasSubscribed ? "Updated \"" + item.displayTitle() + "\""
-                : "Subscribed to \"" + item.displayTitle() + "\" \u2014 updates will arrive here";
+        String noticeText = "Downloaded \"" + item.displayTitle() + "\" to My library";
+        pendingScrollKey = null;
         if (restyle) {
             rememberScroll();
             initColors();
-            reloadIndex(item.key());
+        }
+        area = Area.LIBRARY;
+        kindFilter = KindFilter.ALL;
+        pendingScrollKey = item.key();
+        reloadIndex(item.key());
+        if (restyle) {
             buildRoot();
             setNotice(noticeText, false);
             restoreScrollSoon();
             return;
         }
-        pendingScrollKey = null;
-        pendingScrollKey = item.key();
-        reloadIndex(item.key());
         if (!item.key().equals(selectedKey) || !isVisibleKey(item.key())) {
             pendingScrollKey = null;
             selectKeyByKey(item.key());
@@ -4262,9 +3866,7 @@ public class HubState implements State {
         VBox head = new VBox(4, title, existing);
         head.setPadding(new Insets(14, 20, 10, 20));
 
-        String msg = cf.localModified
-                ? "The local copy was modified. Replace it with the repository version?"
-                : "A different local file with the same name already exists.";
+        String msg = "A different local file with the same name already exists.";
         Label message = UiKit.label(msg, Color.web(colors.getGrid(), 0.8), 12.5, false);
         message.setWrapText(true);
         message.setMaxWidth(520);
@@ -4274,7 +3876,7 @@ public class HubState implements State {
         Label infoL = UiKit.label(info, Color.web(colors.getGrid(), 0.72), 12, true);
         Label hint = null;
         if (item.kind == ContentItem.Kind.MAP || item.kind == ContentItem.Kind.TEXTUREPACK) {
-            hint = UiKit.label("KEEP BOTH saves the repository copy with a \" (2)\" suffix.", Color.web(colors.getGrid(), 0.68), 11.5, false);
+            hint = UiKit.label("KEEP BOTH saves the downloaded copy with a \" (2)\" suffix.", Color.web(colors.getGrid(), 0.68), 11.5, false);
             hint.setWrapText(true);
             hint.setMaxWidth(520);
         }
@@ -4357,8 +3959,6 @@ public class HubState implements State {
         mode = Mode.LIBRARY;
         area = Area.ONLINE;
         kindFilter = KindFilter.PACKS;
-        originFilter = OriginFilter.ALL;
-        updatesOnly = false;
         query = "";
         newMapForm = false;
         renameKey = null;
@@ -5280,8 +4880,6 @@ public class HubState implements State {
                     area = e.isLocal() ? Area.LIBRARY : Area.ONLINE;
                 }
                 kindFilter = KindFilter.ALL;
-                originFilter = OriginFilter.ALL;
-                updatesOnly = false;
                 if (searchField != null) searchField.clear();
                 query = "";
                 styleAreaButtons();
@@ -5314,23 +4912,6 @@ public class HubState implements State {
         if (k == null || kindFilter == k) return;
         kindFilter = k;
         onFilterChanged();
-    }
-
-    public void setOriginFilter(OriginFilter of) {
-        if (of == null || (!updatesOnly && originFilter == of)) return;
-        originFilter = of;
-        updatesOnly = false;
-        onFilterChanged();
-    }
-
-    public void setUpdatesOnly(boolean v) {
-        if (updatesOnly == v) return;
-        updatesOnly = v;
-        onFilterChanged();
-    }
-
-    public boolean isUpdatesOnly() {
-        return updatesOnly;
     }
 
     public Mode getMode() {

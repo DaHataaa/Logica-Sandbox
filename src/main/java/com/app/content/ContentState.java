@@ -15,47 +15,34 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Состояние локальной библиотеки относительно каталога: что установлено, что можно обновить,
- * и что лежит в data/ локально. Реестр хранится в data/content-state.json.
+ * Реестр скачанных локальных копий: какой элемент каталога уже скачан и в какой файл он сохранён.
+ * Никаких подписок, обновлений и отслеживания изменений: скачал — значит локальный файл на ПК.
+ * Реестр хранится в data/content-state.json (старый формат читается как список скачанного).
  */
 public final class ContentState {
-    public enum Status { NOT_INSTALLED, INSTALLED, UPDATE, LOCAL }
-
     public static final class Entry {
         public String kind = "";
         public String id = "";
-        public String name = "";
         public String localFile = "";
-        public String sha256 = "";
-        public int version = 1;
-        public long installedAt = 0;
     }
 
     public static final class Conflict {
         public final boolean conflict;
-        public final boolean cleanUpdate;
-        public final boolean localModified;
-        public final boolean alreadyInstalled;
+        public final boolean alreadyDownloaded;
         public final String existingLocalFile;
         public final String message;
 
-        Conflict(boolean conflict, boolean cleanUpdate, boolean localModified, boolean alreadyInstalled,
-                 String existingLocalFile, String message) {
+        Conflict(boolean conflict, boolean alreadyDownloaded, String existingLocalFile, String message) {
             this.conflict = conflict;
-            this.cleanUpdate = cleanUpdate;
-            this.localModified = localModified;
-            this.alreadyInstalled = alreadyInstalled;
+            this.alreadyDownloaded = alreadyDownloaded;
             this.existingLocalFile = existingLocalFile == null ? "" : existingLocalFile;
             this.message = message == null ? "" : message;
         }
@@ -65,7 +52,6 @@ public final class ContentState {
     private static final ContentState INSTANCE = new ContentState();
 
     private final Map<String, Entry> entries = new LinkedHashMap<>();
-    private final Map<String, String> shaCache = new HashMap<>();
     private boolean loaded = false;
 
     private ContentState() {
@@ -147,6 +133,7 @@ public final class ContentState {
                 if (e == null || !e.isJsonObject()) continue;
                 Entry en = GSON.fromJson(e, Entry.class);
                 if (en == null || en.kind == null || en.id == null || en.kind.isEmpty() || en.id.isEmpty()) continue;
+                if (en.localFile == null || en.localFile.isEmpty()) continue;
                 entries.put(en.kind + "|" + en.id, en);
             }
         } catch (Exception ignored) {
@@ -162,7 +149,7 @@ public final class ContentState {
         try {
             Files.createDirectories(Config.getDataDir());
             JsonObject root = new JsonObject();
-            root.addProperty("schema", 1);
+            root.addProperty("schema", 2);
             JsonArray arr = new JsonArray();
             for (Entry e : entries.values()) arr.add(GSON.toJsonTree(e));
             root.add("items", arr);
@@ -181,7 +168,7 @@ public final class ContentState {
 
     public synchronized Entry entryFor(ContentItem item) {
         load();
-        return entries.get(item.key());
+        return item == null ? null : entries.get(item.key());
     }
 
     /** Запись реестра, указывающая на локальный файл/папку с данным именем (без привязки к id каталога). */
@@ -196,7 +183,7 @@ public final class ContentState {
         return null;
     }
 
-    /** После переименования локального файла переносит привязку реестра на новое имя. */
+    /** После переименования локального файла переносит запись реестра на новое имя. */
     public synchronized boolean relink(ContentItem.Kind kind, String oldLocalFile, String newLocalFile) {
         load();
         if (kind == null || oldLocalFile == null || newLocalFile == null
@@ -215,7 +202,7 @@ public final class ContentState {
         return changed;
     }
 
-    /** Убирает запись реестра по элементу каталога (локальный файл при этом остаётся). */
+    /** Убирает запись о скачивании по элементу каталога (локальный файл при этом остаётся). */
     public synchronized boolean unregister(ContentItem.Kind kind, String id) {
         load();
         if (kind == null || id == null || id.isEmpty()) return false;
@@ -234,16 +221,15 @@ public final class ContentState {
         return removed;
     }
 
-    /** Есть ли подписка (запись реестра) на элемент каталога. */
-    public synchronized boolean isSubscribed(ContentItem item) {
-        load();
-        return item != null && entries.containsKey(item.key());
+    /** Скачан ли элемент каталога: запись есть и файл реально лежит на диске. */
+    public synchronized boolean isDownloaded(ContentItem item) {
+        return localPathFor(item) != null;
     }
 
-    /** Локальная копия подписанного элемента. Неподписанные локальные файлы сюда не привязываются. */
+    /** Локальная копия скачанного элемента каталога или null, если она не найдена. */
     public synchronized Path localPathFor(ContentItem item) {
         load();
-        Entry e = entries.get(item.key());
+        Entry e = item == null ? null : entries.get(item.key());
         if (e == null || e.localFile == null || e.localFile.isEmpty()) return null;
         Path p = pathFor(item.kind, e.localFile);
         return Files.exists(p) ? p : null;
@@ -254,66 +240,26 @@ public final class ContentState {
         return p == null ? "" : p.getFileName().toString();
     }
 
-    public synchronized Status status(ContentItem item) {
-        load();
-        Entry e = entries.get(item.key());
-        if (e == null || e.localFile == null || e.localFile.isEmpty()) return Status.NOT_INSTALLED;
-        Path local = pathFor(item.kind, e.localFile);
-        if (!Files.exists(local)) return Status.NOT_INSTALLED;
-        if (item.sha256 != null && !item.sha256.equalsIgnoreCase(e.sha256)) {
-            return Status.UPDATE;
-        }
-        return Status.INSTALLED;
-    }
-
-    public synchronized boolean isLocallyModified(ContentItem item) {
-        load();
-        Entry e = entries.get(item.key());
-        if (e == null) return false;
-        Path local = pathFor(item.kind, e.localFile);
-        if (!Files.exists(local)) return false;
-        String sha = localSha(item.kind, local);
-        return sha != null && !sha.isEmpty() && !sha.equalsIgnoreCase(e.sha256);
-    }
-
+    /**
+     * Проверяет, что мешает скачать элемент: либо он уже скачан, либо на диске лежит
+     * посторонний файл с тем же именем. Содержимое файлов не сравнивается.
+     */
     public synchronized Conflict checkConflict(ContentItem item) {
         load();
+        if (item == null) return new Conflict(false, false, "", "");
         Entry e = entries.get(item.key());
-        String localFile;
-        Path local;
-        boolean registered = false;
-        if (e != null && e.localFile != null && !e.localFile.isEmpty() && Files.exists(pathFor(item.kind, e.localFile))) {
-            localFile = e.localFile;
-            local = pathFor(item.kind, localFile);
-            registered = true;
-        } else {
-            localFile = defaultLocalFile(item);
-            local = pathFor(item.kind, localFile);
-            if (!Files.exists(local)) {
-                return new Conflict(false, false, false, false, "", "");
+        if (e != null && e.localFile != null && !e.localFile.isEmpty()) {
+            Path local = pathFor(item.kind, e.localFile);
+            if (Files.exists(local)) {
+                return new Conflict(false, true, e.localFile, "");
             }
         }
-        String localSha = localSha(item.kind, local);
-        if (registered) {
-            if (item.sha256 != null && item.sha256.equalsIgnoreCase(localSha)) {
-                return new Conflict(false, false, false, true, localFile, "");
-            }
-            if (e.sha256 != null && item.sha256 != null && item.sha256.equalsIgnoreCase(e.sha256)) {
-                // удалённая версия та же, что установлена, но файл изменён локально
-                return new Conflict(false, false, true, true, localFile, "");
-            }
-            boolean clean = localSha != null && !localSha.isEmpty() && localSha.equalsIgnoreCase(e.sha256);
-            if (clean) {
-                return new Conflict(false, true, false, false, localFile, "");
-            }
-            return new Conflict(true, true, true, false, localFile,
-                    "The local copy was modified. Replace it with the repository version?");
+        String localFile = defaultLocalFile(item);
+        Path local = pathFor(item.kind, localFile);
+        if (Files.exists(local)) {
+            return new Conflict(true, false, localFile, "A local file with the same name already exists.");
         }
-        if (item.sha256 != null && item.sha256.equalsIgnoreCase(localSha)) {
-            return new Conflict(false, false, false, true, localFile, "");
-        }
-        return new Conflict(true, false, false, false, localFile,
-                "A different local file with the same name already exists.");
+        return new Conflict(false, false, "", "");
     }
 
     public synchronized String uniqueLocalFile(ContentItem item, String baseLocalFile) {
@@ -336,46 +282,21 @@ public final class ContentState {
         return candidate;
     }
 
-    public synchronized void markInstalled(ContentItem item, String localFile) {
+    /** Запоминает, что элемент каталога скачан в указанный локальный файл/папку. */
+    public synchronized void markDownloaded(ContentItem item, String localFile) {
         load();
+        if (item == null || localFile == null || localFile.isEmpty()) return;
         Entry e = new Entry();
         e.kind = item.kind.name();
         e.id = item.id;
-        e.name = item.name;
         e.localFile = localFile;
-        e.sha256 = item.sha256 == null ? "" : item.sha256;
-        e.version = item.version;
-        e.installedAt = System.currentTimeMillis();
         entries.put(item.key(), e);
         save();
     }
 
     // ============================================================
-    // Хеши локальных файлов
+    // Хеши (используются для проверки целостности скачивания и публикации)
     // ============================================================
-
-    private String localSha(ContentItem.Kind kind, Path path) {
-        if (kind == ContentItem.Kind.TEXTUREPACK) {
-            return packDigest(path);
-        }
-        return fileShaCached(path);
-    }
-
-    private String fileShaCached(Path path) {
-        try {
-            long mtime = Files.getLastModifiedTime(path).toMillis();
-            long size = Files.size(path);
-            String key = path.toAbsolutePath().normalize() + "|" + mtime + "|" + size;
-            String cached = shaCache.get(key);
-            if (cached != null) return cached;
-            String sha = sha256(path);
-            if (shaCache.size() > 512) shaCache.clear();
-            shaCache.put(key, sha);
-            return sha;
-        } catch (Exception e) {
-            return "";
-        }
-    }
 
     public static String sha256(Path file) {
         try (InputStream in = Files.newInputStream(file)) {

@@ -1,6 +1,8 @@
 package com.app.circuit;
 
 import com.app.Config;
+import com.app.content.ContentItem;
+import com.app.content.ContentState;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
@@ -191,6 +193,13 @@ public final class CircuitLibrary {
                     System.err.println("Failed to remove old circuit file " + oldFile.getFileName()
                             + ": " + e.getMessage());
                 }
+                // Если схема была скачана из каталога и переименована (в т.ч. из встроенного
+                // редактора), переносим запись реестра на новый файл, чтобы связь с Online не терялась.
+                try {
+                    ContentState.get().relink(ContentItem.Kind.CIRCUIT,
+                            oldFile.getFileName().toString(), target.getFileName().toString());
+                } catch (Exception ignored) {
+                }
             }
             System.out.println("Circuit saved: " + def.name + " -> " + target.getFileName());
             return true;
@@ -206,7 +215,14 @@ public final class CircuitLibrary {
             Path file = findFileById(id);
             if (file == null) file = fileFor(id);
             boolean ok = Files.deleteIfExists(file);
-            if (ok) System.out.println("Circuit deleted: " + file.getFileName());
+            if (ok) {
+                System.out.println("Circuit deleted: " + file.getFileName());
+                try {
+                    ContentState.get().unregisterByLocalFile(ContentItem.Kind.CIRCUIT,
+                            file.getFileName().toString());
+                } catch (Exception ignored) {
+                }
+            }
             return ok;
         } catch (IOException e) {
             System.err.println("Failed to delete circuit: " + e.getMessage());

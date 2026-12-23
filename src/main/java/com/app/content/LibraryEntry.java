@@ -12,21 +12,19 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Единая запись библиотеки: либо элемент каталога (доступен онлайн / установлен / есть обновление),
- * либо локальный файл/папка из data/, либо и то и другое вместе.
+ * Запись библиотеки: либо локальный файл/папка из data/ (в том числе скачанная копия элемента
+ * каталога), либо элемент каталога, которого ещё нет на диске (AVAILABLE).
  */
 public final class LibraryEntry {
     public enum Status {
-        UPDATE, INSTALLED, INSTALLED_MODIFIED, LOCAL, AVAILABLE;
+        LOCAL, AVAILABLE;
 
         public boolean isLocal() {
-            return this != AVAILABLE;
+            return this == LOCAL;
         }
 
         public int sortGroup() {
-            if (this == UPDATE) return 0;
-            if (this == AVAILABLE) return 2;
-            return 1;
+            return this == LOCAL ? 0 : 1;
         }
     }
 
@@ -39,11 +37,10 @@ public final class LibraryEntry {
     public final String author;
     public final List<String> tags;
     public final Status status;
-    public final boolean localModified;     // локальный файл отличается от установленной версии из каталога
     /** Встроенная тема Classic: есть в библиотеке всегда, но не занимает файлов в data/texturepacks. */
     public final boolean builtIn;
 
-    public final Path localPath;            // файл (карта/схема) или папка (текстурпак), либо null
+    public final Path localPath;            // файл (карта/схема/скрипт) или папка (текстурпак), либо null
     public final String localFile;          // имя файла или папки, либо ""
     public final long size;
     public final int version;
@@ -63,7 +60,6 @@ public final class LibraryEntry {
                         String author,
                         List<String> tags,
                         Status status,
-                        boolean localModified,
                         Path localPath,
                         String localFile,
                         long size,
@@ -73,7 +69,7 @@ public final class LibraryEntry {
                         CircuitDefinition circuit,
                         Map<String, String> packColors,
                         List<String> packSprites) {
-        this(item, kind, key, title, name, description, author, tags, status, localModified,
+        this(item, kind, key, title, name, description, author, tags, status,
                 localPath, localFile, size, version, updated, mapStats, circuit, packColors, packSprites, false);
     }
 
@@ -86,7 +82,6 @@ public final class LibraryEntry {
                         String author,
                         List<String> tags,
                         Status status,
-                        boolean localModified,
                         Path localPath,
                         String localFile,
                         long size,
@@ -107,7 +102,6 @@ public final class LibraryEntry {
         this.author = safe(author);
         this.tags = tags == null ? Collections.emptyList() : Collections.unmodifiableList(new ArrayList<>(tags));
         this.status = status == null ? Status.LOCAL : status;
-        this.localModified = localModified;
         this.localPath = localPath;
         this.localFile = safe(localFile);
         this.size = size;

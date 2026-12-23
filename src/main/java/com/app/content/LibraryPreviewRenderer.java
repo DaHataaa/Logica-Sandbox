@@ -479,24 +479,64 @@ public final class LibraryPreviewRenderer {
 
     // ---------------- Texture packs ----------------
 
-    private static void drawPack(GraphicsContext gc, Path dir, boolean builtIn, Map<String, String> colors, List<String> sprites) throws Exception {
-        Color bg = parseColor(colors.get("background"), Color.WHITE);
-        Color grid = parseColor(colors.get("grid"), Color.BLACK);
+    /** Источник исходного (чёрно-белого) спрайта пака для отрисовки превью. */
+    public interface SpriteImageLookup {
+        Image get(String sprite);
+    }
+
+    private static final Map<String, Image> DEFAULT_SPRITE_CACHE = new HashMap<>();
+
+    /** Исходный спрайт встроенного Classic (чёрный рисунок на прозрачном фоне). */
+    public static Image defaultSpriteImage(String spriteName) {
+        synchronized (DEFAULT_SPRITE_CACHE) {
+            Image cached = DEFAULT_SPRITE_CACHE.get(spriteName);
+            if (cached != null) return cached;
+        }
+        int[] px = DefaultTheme.sprite(spriteName);
+        if (px == null || px.length != DefaultTheme.SIZE * DefaultTheme.SIZE) return null;
+        int w = DefaultTheme.SIZE, h = DefaultTheme.SIZE;
+        WritableImage out = new WritableImage(w, h);
+        PixelWriter pw = out.getPixelWriter();
+        for (int i = 0; i < px.length; i++) {
+            int argb = px[i];
+            int a = (argb >>> 24) & 0xFF;
+            int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+            // Рисунок блока — тёмные пиксели; фон (светлый/прозрачный) отбрасываем.
+            if (a >= 16 && r < 40 && g < 40 && b < 40) pw.setArgb(i % w, i / w, 0xFF000000);
+            else pw.setArgb(i % w, i / w, 0);
+        }
+        synchronized (DEFAULT_SPRITE_CACHE) {
+            DEFAULT_SPRITE_CACHE.put(spriteName, out);
+        }
+        return out;
+    }
+
+    /**
+     * Превью текстурпака: только сами блоки в клетках сетки, в цветах пака,
+     * без цветовых прямоугольников/образцов палитры. Подходит для любого размера полосы.
+     */
+    public static void drawPackBlocks(GraphicsContext gc, double w, double h,
+                                      Map<String, String> colors, List<String> sprites,
+                                      SpriteImageLookup lookup) {
+        Map<String, String> cols = colors == null ? java.util.Collections.emptyMap() : colors;
+        Color bg = parseColor(cols.get("background"), Color.WHITE);
+        Color grid = parseColor(cols.get("grid"), Color.BLACK);
         List<String> sprs = sprites == null || sprites.isEmpty()
                 ? java.util.Arrays.asList(ContentInstaller.REQUIRED_SPRITES) : sprites;
         int n = Math.max(1, sprs.size());
 
         // Все блоки — вплотную друг к другу в один ряд, каждый занимает клетку сетки (как на поле редактора)
-        int cell = (int) Math.floor((W - 32.0) / n);
+        int cell = (int) Math.floor((w - 32.0) / n);
         cell = Math.min(cell, 96);
-        cell = Math.max(cell, 16);
-        if (cell * n > W - 16) cell = Math.max(8, (W - 16) / n);
+        cell = Math.max(cell, 12);
+        if (cell * n > w - 12) cell = Math.max(8, (int) ((w - 12) / n));
+        if (h > 0 && cell > h - 6) cell = Math.max(8, (int) h - 6);
         int totalW = cell * n;
-        int startX = (W - totalW) / 2;
-        int startY = (H - cell) / 2;
+        int startX = (int) Math.round((w - totalW) / 2.0);
+        int startY = (int) Math.round((h - cell) / 2.0);
 
         gc.setFill(bg);
-        gc.fillRect(0, 0, W, H);
+        gc.fillRect(0, 0, w, h);
 
         // Сетка с шагом в клетку блока; линии проходят ровно по границам клеток ряда
         int gx0 = ((startX % cell) + cell) % cell;
@@ -504,10 +544,10 @@ public final class LibraryPreviewRenderer {
         Color gridLine = Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.45);
         gc.setStroke(gridLine);
         gc.setLineWidth(1.2);
-        for (double x = gx0; x < W; x += cell) gc.strokeLine(x, 0, x, H);
-        for (double y = gy0; y < H; y += cell) gc.strokeLine(0, y, W, y);
+        for (double x = gx0; x < w; x += cell) gc.strokeLine(x, 0, x, h);
+        for (double y = gy0; y < h; y += cell) gc.strokeLine(0, y, w, y);
 
-        // Блоки в клетках: без отдельных подложек и зазоров — просто блоки на сетке
+        // Блоки в клетках: без подложек и зазоров — просто блоки на сетке
         gc.setImageSmoothing(false);
         for (int i = 0; i < n; i++) {
             int x = startX + i * cell;
@@ -515,10 +555,10 @@ public final class LibraryPreviewRenderer {
             String spr = sprs.get(i);
             gc.setFill(bg);
             gc.fillRect(x, y, cell, cell);
-            Path sp = builtIn || dir == null ? null : dir.resolve(spr + ".png");
-            if (builtIn || (sp != null && Files.isRegularFile(sp))) {
-                Color tint = parseColor(colors.get(spr), grid);
-                WritableImage img = builtIn ? tintedDefaultSprite(spr, tint) : tintedSprite(sp, tint);
+            Image src = lookup == null ? null : lookup.get(spr);
+            if (src != null) {
+                Color tint = parseColor(cols.get(spr), grid);
+                WritableImage img = tintedSprite(src, tint);
                 if (img != null) {
                     double inset = Math.max(3, cell * 0.07);
                     gc.drawImage(img, x + inset, y + inset, cell - inset * 2, cell - inset * 2);
@@ -529,8 +569,27 @@ public final class LibraryPreviewRenderer {
         // Линии сетки поверх границ клеток, чтобы блоки читались как часть поля
         gc.setStroke(Color.color(grid.getRed(), grid.getGreen(), grid.getBlue(), 0.62));
         gc.setLineWidth(1.3);
-        for (double x = gx0; x < W; x += cell) gc.strokeLine(x, 0, x, H);
-        for (double y = gy0; y < H; y += cell) gc.strokeLine(0, y, W, y);
+        for (double x = gx0; x < w; x += cell) gc.strokeLine(x, 0, x, h);
+        for (double y = gy0; y < h; y += cell) gc.strokeLine(0, y, w, y);
+    }
+
+    private static void drawPack(GraphicsContext gc, Path dir, boolean builtIn, Map<String, String> colors, List<String> sprites) throws Exception {
+        drawPackBlocks(gc, W, H, colors, sprites, spr -> {
+            if (builtIn) return defaultSpriteImage(spr);
+            if (dir == null) return null;
+            Path sp = dir.resolve(spr + ".png");
+            return Files.isRegularFile(sp) ? loadImageFile(sp) : null;
+        });
+    }
+
+    private static Image loadImageFile(Path file) {
+        try {
+            Image img = new Image(file.toUri().toString());
+            if (img.isError() || img.getWidth() <= 0 || img.getHeight() <= 0) return null;
+            return img;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static Color parseColor(String hex, Color fallback) {
@@ -547,34 +606,14 @@ public final class LibraryPreviewRenderer {
         }
     }
 
-    /** Превью встроенного Classic из DefaultTheme: только блоки-спрайты на сетке пака, без образцов цветов. */
-    private static WritableImage tintedDefaultSprite(String spriteName, Color tint) {
-        int[] px = DefaultTheme.sprite(spriteName);
-        if (px == null || px.length != DefaultTheme.SIZE * DefaultTheme.SIZE) return null;
-        int w = DefaultTheme.SIZE, h = DefaultTheme.SIZE;
-        WritableImage out = new WritableImage(w, h);
-        PixelWriter pw = out.getPixelWriter();
-        int tr = (int) Math.round(tint.getRed() * 255);
-        int tg = (int) Math.round(tint.getGreen() * 255);
-        int tb = (int) Math.round(tint.getBlue() * 255);
-        for (int i = 0; i < px.length; i++) {
-            int argb = px[i];
-            int a = (argb >>> 24) & 0xFF;
-            int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
-            if (a < 16) pw.setArgb(i % w, i / w, 0);
-            else if (r < 40 && g < 40 && b < 40) pw.setArgb(i % w, i / w, (0xFF << 24) | (tr << 16) | (tg << 8) | tb);
-            else pw.setArgb(i % w, i / w, 0);
-        }
-        return out;
-    }
-
-    private static WritableImage tintedSprite(Path png, Color tint) {
+    private static WritableImage tintedSprite(Image src, Color tint) {
         try {
-            Image src = new Image(png.toUri().toString());
+            if (src == null || src.isError()) return null;
             int w = (int) src.getWidth(), h = (int) src.getHeight();
             if (w <= 0 || h <= 0) return null;
-            WritableImage out = new WritableImage(w, h);
             PixelReader pr = src.getPixelReader();
+            if (pr == null) return null;
+            WritableImage out = new WritableImage(w, h);
             PixelWriter pw = out.getPixelWriter();
             int tr = (int) Math.round(tint.getRed() * 255);
             int tg = (int) Math.round(tint.getGreen() * 255);

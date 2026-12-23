@@ -1,6 +1,8 @@
 package com.app.core;
 
 import com.app.Config;
+import com.app.content.ContentItem;
+import com.app.content.ContentState;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +49,10 @@ public class ScriptManager {
                 System.err.println("Script file not found or could not be deleted: " + path.toAbsolutePath());
             } else {
                 System.out.println("Script deleted: " + path.getFileName());
+                try {
+                    ContentState.get().unregisterByLocalFile(ContentItem.Kind.SCRIPT, path.getFileName().toString());
+                } catch (Exception ignored) {
+                }
             }
             return deleted;
         } catch (IOException e) {
@@ -57,9 +63,13 @@ public class ScriptManager {
 
     public static boolean rename(String oldName, String newName) {
         try {
-            Files.move(DIR.resolve(sanitize(oldName) + EXT),
-                    DIR.resolve(sanitize(newName) + EXT),
-                    StandardCopyOption.REPLACE_EXISTING);
+            String oldFile = sanitize(oldName) + EXT;
+            String newFile = sanitize(newName) + EXT;
+            Files.move(DIR.resolve(oldFile), DIR.resolve(newFile), StandardCopyOption.REPLACE_EXISTING);
+            try {
+                ContentState.get().relink(ContentItem.Kind.SCRIPT, oldFile, newFile);
+            } catch (Exception ignored) {
+            }
             return true;
         } catch (IOException e) { return false; }
     }

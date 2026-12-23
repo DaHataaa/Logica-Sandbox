@@ -53,38 +53,21 @@ public final class ContentInstaller {
     private ContentInstaller() {
     }
 
-    /** Скачать и подписаться: локальная копия привязывается к каталогу и получает обновления. */
-    public static Result install(ContentItem item, ConflictPolicy policy, ProgressListener listener) throws Exception {
-        return installInternal(item, policy, listener, true);
-    }
-
-    /** Скачать только локальную копию: файл сохраняется в data/, но не привязывается к каталогу. */
-    public static Result installLocal(ContentItem item, ConflictPolicy policy, ProgressListener listener) throws Exception {
-        return installInternal(item, policy, listener, false);
-    }
-
-    private static Result installInternal(ContentItem item, ConflictPolicy policy, ProgressListener listener,
-                                          boolean subscribe) throws Exception {
+    /** Скачать элемент каталога в локальный файл в data/ и запомнить его как скачанный. */
+    public static Result download(ContentItem item, ConflictPolicy policy, ProgressListener listener) throws Exception {
         if (item == null) throw new IOException("No item selected.");
         ConflictPolicy pol = policy == null ? ConflictPolicy.REPLACE : policy;
         ContentState state = ContentState.get();
         ContentState.Conflict conflict = state.checkConflict(item);
-        if (conflict.alreadyInstalled && !conflict.conflict) {
+        if (conflict.alreadyDownloaded && !conflict.conflict) {
             String lf = conflict.existingLocalFile.isEmpty()
                     ? ContentState.defaultLocalFile(item) : conflict.existingLocalFile;
-            if (subscribe) {
-                if (!lf.equalsIgnoreCase(conflict.existingLocalFile) || state.entryFor(item) == null
-                        || !item.sha256.equalsIgnoreCase(state.entryFor(item).sha256)) {
-                    state.markInstalled(item, lf);
-                }
-                return new Result(lf, "Already subscribed.");
-            }
-            return new Result(lf, "Local copy already exists.");
+            return new Result(lf, "Already downloaded.");
         }
         String base = conflict.existingLocalFile.isEmpty()
                 ? ContentState.defaultLocalFile(item) : conflict.existingLocalFile;
         String targetFile;
-        if (pol == ConflictPolicy.KEEP_BOTH && (conflict.conflict || conflict.localModified)) {
+        if (pol == ConflictPolicy.KEEP_BOTH && conflict.conflict) {
             targetFile = state.uniqueLocalFile(item, ContentState.defaultLocalFile(item));
         } else {
             targetFile = base;
@@ -92,23 +75,9 @@ public final class ContentInstaller {
 
         notify(listener, 0.0, "Starting...");
         installTarget(item, targetFile, listener);
-        if (subscribe) state.markInstalled(item, targetFile);
+        state.markDownloaded(item, targetFile);
         notify(listener, 1.0, "Installed");
-        return new Result(targetFile, (subscribe ? "Subscribed to " : "Downloaded ") + item.displayTitle());
-    }
-
-    /** Принудительно заменяет локальную копию версией из каталога (сброс локальных изменений). */
-    public static Result resetToRepository(ContentItem item, ProgressListener listener) throws Exception {
-        if (item == null) throw new IOException("No item selected.");
-        ContentState state = ContentState.get();
-        ContentState.Conflict conflict = state.checkConflict(item);
-        String targetFile = conflict.existingLocalFile.isEmpty()
-                ? ContentState.defaultLocalFile(item) : conflict.existingLocalFile;
-        notify(listener, 0.0, "Starting...");
-        installTarget(item, targetFile, listener);
-        state.markInstalled(item, targetFile);
-        notify(listener, 1.0, "Installed");
-        return new Result(targetFile, "Restored " + item.displayTitle());
+        return new Result(targetFile, "Downloaded " + item.displayTitle());
     }
 
     private static void installTarget(ContentItem item, String targetFile, ProgressListener listener) throws Exception {

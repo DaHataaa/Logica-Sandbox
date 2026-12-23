@@ -15,7 +15,6 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ColorPicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.image.PixelWriter;
 import javafx.scene.image.WritableImage;
@@ -40,15 +39,17 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Редактор текстурпака: слева список спрайтов, в центре пиксельный холст 16×16
- * и живое превью всех блоков на сетке (только блоки, без образцов палитры рядом),
- * справа выбор цвета выбранного спрайта и палитра всего пака.
+ * Редактор текстурпака. У каждого блока один цвет, поэтому в пиксельном редакторе
+ * рисуется только форма блока, а цвет берётся из палитры автоматически.
+ * Слева — список блоков, рядом с каждым выбирается его цвет; в центре — холст 16×16
+ * и живое превью блоков; справа — цвета фона/сетки/подсветки и подсказка.
  */
 public final class TexturePackEditorDialog {
     private static final int CELL = 20;
     private static final int CANVAS_PX = TexturePackIO.SIZE * CELL;
     private static final int PREVIEW_W = 560;
     private static final int PREVIEW_H = 120;
+    private static final String[] GLOBAL_COLOR_KEYS = {"background", "grid", "signal_on"};
 
     private TexturePackEditorDialog() {
     }
@@ -99,13 +100,13 @@ public final class TexturePackEditorDialog {
         Canvas canvas;
         Canvas preview;
         Label selectedLabel;
+        Label selectedColorLabel;
         Label statusLabel;
         Label errorLabel;
         Button pencilBtn;
         Button eraserBtn;
         Button saveBtn;
-        ColorPicker activePicker;
-        TextField hexField;
+        Region selectedSwatch;
         Label colorHint;
 
         Editor(Stage owner, String packName, Path packDir) {
@@ -125,18 +126,20 @@ public final class TexturePackEditorDialog {
             dialog.initModality(Modality.APPLICATION_MODAL);
             if (owner != null) dialog.initOwner(owner);
             dialog.setTitle("Texture Pack Editor - " + packName);
-            dialog.setResizable(false);
+            dialog.setResizable(true);
+            dialog.setMinWidth(1080);
+            dialog.setMinHeight(680);
 
             BorderPane root = new BorderPane();
             root.setStyle("-fx-background-color: " + UiKit.toHex(bg) + ";");
             String author = palette.getOrDefault("author", "").trim();
             String sub = packName + (author.isEmpty() ? "" : "  \u00B7  " + author)
-                    + "  \u00B7  pixel sprites, palette and live block preview";
+                    + "  \u00B7  block colors, 16\u00D716 sprite shapes and live block preview";
             root.setTop(UiKit.titleBar("TEXTURE PACK EDITOR", sub, theme));
             root.setCenter(buildCenterArea());
             root.setBottom(buildFooter());
 
-            Scene scene = new Scene(root, 1160, 700);
+            Scene scene = new Scene(root, 1200, 720);
             scene.setOnKeyPressed(ev -> {
                 if (ev.getCode() == KeyCode.ESCAPE) {
                     requestClose();
@@ -168,7 +171,7 @@ public final class TexturePackEditorDialog {
         private HBox buildCenterArea() {
             HBox box = new HBox(0);
             box.setAlignment(Pos.TOP_LEFT);
-            box.getChildren().addAll(buildSpritesPanel(), divider(), buildPixelAndPreview(), divider(), buildPalettePanel());
+            box.getChildren().addAll(buildBlocksPanel(), divider(), buildPixelAndPreview(), divider(), buildPackColorsPanel());
             return box;
         }
 
@@ -177,28 +180,52 @@ public final class TexturePackEditorDialog {
             r.setMinWidth(1.5);
             r.setPrefWidth(1.5);
             r.setMaxWidth(1.5);
-            r.setMinHeight(520);
-            r.setPrefHeight(560);
+            r.setMinHeight(560);
+            r.setPrefHeight(620);
             r.setStyle("-fx-background-color: " + UiKit.rgba(ink, 0.18) + ";");
             return r;
         }
 
-        private VBox buildSpritesPanel() {
+        /**
+         * Слева — блоки. Цвет каждого блока выбирается прямо в его строке,
+         * а клик по строке открывает форму блока для пиксельного рисования.
+         */
+        private VBox buildBlocksPanel() {
             VBox left = new VBox(7);
-            left.setPrefWidth(196);
-            left.setMinWidth(196);
-            left.setMaxWidth(196);
+            left.setPrefWidth(292);
+            left.setMinWidth(292);
+            left.setMaxWidth(292);
             left.setPadding(new Insets(12, 10, 12, 12));
 
-            Label cap = UiKit.label("SPRITES", Color.web(theme.getGrid(), 0.68), 11.5, true);
-            Label sub = UiKit.label("16\u00D716 px \u00B7 click a block", Color.web(theme.getGrid(), 0.58), 10.5, false);
+            Label cap = UiKit.label("BLOCKS", Color.web(theme.getGrid(), 0.68), 11.5, true);
+            Label sub = UiKit.label("Pick a color next to a block \u00B7 click a block to draw its shape",
+                    Color.web(theme.getGrid(), 0.58), 10.5, false);
+            sub.setWrapText(true);
+            sub.setMaxWidth(260);
 
             VBox listBox = new VBox(4);
             listBox.setPadding(new Insets(2, 2, 2, 0));
             for (String name : spriteNames) {
-                Canvas thumb = new Canvas(30, 30);
+                Canvas thumb = new Canvas(32, 32);
                 Label nm = UiKit.label(displayName(name), ink, 12.5, true);
-                HBox row = new HBox(10, thumb, nm);
+                Label hx = UiKit.label(TexturePackIO.normalizeHex(palette.get(name), "#000000"),
+                        Color.web(theme.getGrid(), 0.62), 10, true);
+                VBox texts = new VBox(1, nm, hx);
+                texts.setAlignment(Pos.CENTER_LEFT);
+                HBox.setHgrow(texts, Priority.ALWAYS);
+
+                ColorPicker cp = new ColorPicker(parseColor(palette.get(name), ink));
+                stylePicker(cp, 46, 26);
+                cp.setTooltip(new Tooltip("Color of " + displayName(name)));
+                cp.setOnShowing(e -> selectSprite(name));
+                cp.setOnAction(e -> {
+                    if (syncing) return;
+                    setPaletteColor(name, toHex(cp.getValue()));
+                });
+                palettePickers.put(name, cp);
+                paletteHexLabels.put(name, hx);
+
+                HBox row = new HBox(8, thumb, texts, cp);
                 row.setAlignment(Pos.CENTER_LEFT);
                 row.setPadding(new Insets(4, 7, 4, 7));
                 row.setMaxWidth(Double.MAX_VALUE);
@@ -217,9 +244,9 @@ public final class TexturePackEditorDialog {
             scroll.setContent(listBox);
             scroll.setFitToWidth(true);
             scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-            scroll.setPrefWidth(174);
-            scroll.setMinWidth(174);
-            scroll.setMaxWidth(174);
+            scroll.setPrefWidth(270);
+            scroll.setMinWidth(270);
+            scroll.setMaxWidth(270);
             scroll.setStyle("-fx-background: " + UiKit.toHex(bg) + "; -fx-background-color: transparent; -fx-border-color: transparent;");
             VBox.setVgrow(scroll, Priority.ALWAYS);
 
@@ -234,10 +261,16 @@ public final class TexturePackEditorDialog {
             HBox.setHgrow(center, Priority.ALWAYS);
 
             selectedLabel = UiKit.label(displayName(selectedSprite), ink, 17, true);
+            selectedSwatch = new Region();
+            selectedSwatch.setMinSize(18, 18);
+            selectedSwatch.setPrefSize(18, 18);
+            selectedSwatch.setMaxSize(18, 18);
+            selectedColorLabel = UiKit.label("", Color.web(theme.getGrid(), 0.68), 11, true);
+
             pencilBtn = toolButton("PENCIL", true);
             eraserBtn = toolButton("ERASER", false);
             Button clearBtn = UiKit.smallButton("CLEAR", theme, UiKit.ButtonKind.SECONDARY, 11.5, 28);
-            clearBtn.setTooltip(new Tooltip("Clear all pixels of the selected sprite"));
+            clearBtn.setTooltip(new Tooltip("Clear all pixels of the selected block shape"));
             pencilBtn.setOnAction(e -> {
                 pencilTool = true;
                 styleTools();
@@ -261,9 +294,16 @@ public final class TexturePackEditorDialog {
                 }
             });
 
-            HBox toolbar = new HBox(7, selectedLabel, UiKit.spacer(), pencilBtn, eraserBtn, clearBtn);
+            HBox toolbar = new HBox(8, selectedLabel, selectedSwatch, selectedColorLabel,
+                    UiKit.spacer(), pencilBtn, eraserBtn, clearBtn);
             toolbar.setAlignment(Pos.CENTER_LEFT);
             toolbar.setMaxWidth(Double.MAX_VALUE);
+
+            colorHint = UiKit.label("Drawing uses this block's color automatically",
+                    Color.web(theme.getGrid(), 0.62), 10.5, false);
+            HBox hintRow = new HBox(colorHint);
+            hintRow.setAlignment(Pos.CENTER_LEFT);
+            hintRow.setMaxWidth(Double.MAX_VALUE);
 
             canvas = new Canvas(CANVAS_PX, CANVAS_PX);
             canvas.setFocusTraversable(true);
@@ -277,7 +317,7 @@ public final class TexturePackEditorDialog {
             StackPane.setAlignment(canvas, Pos.CENTER);
 
             Label previewCap = UiKit.label("LIVE PREVIEW", Color.web(theme.getGrid(), 0.68), 11.5, true);
-            Label previewHint = UiKit.label("Left drag - draw  \u00B7  Right drag - erase  \u00B7  blocks only",
+            Label previewHint = UiKit.label("Left drag - draw shape  \u00B7  Right drag - erase",
                     Color.web(theme.getGrid(), 0.58), 10.5, false);
             HBox previewHead = new HBox(8, previewCap, UiKit.spacer(), previewHint);
             previewHead.setAlignment(Pos.CENTER_LEFT);
@@ -292,69 +332,38 @@ public final class TexturePackEditorDialog {
                     + "-fx-border-color: " + UiKit.rgba(ink, 0.30) + "; -fx-border-width: 1.2;"
                     + "-fx-border-radius: 8; -fx-background-radius: 8;");
 
-            center.getChildren().addAll(toolbar, canvasWrap, previewHead, previewWrap);
+            center.getChildren().addAll(toolbar, hintRow, canvasWrap, previewHead, previewWrap);
             return center;
         }
 
-        private VBox buildPalettePanel() {
-            VBox right = new VBox(9);
-            right.setPrefWidth(282);
-            right.setMinWidth(282);
-            right.setMaxWidth(282);
+        /** Справа — только цвета, не относящиеся к блокам: фон, сетка и подсветка. */
+        private VBox buildPackColorsPanel() {
+            VBox right = new VBox(10);
+            right.setPrefWidth(276);
+            right.setMinWidth(276);
+            right.setMaxWidth(276);
             right.setPadding(new Insets(12, 12, 12, 10));
 
-            VBox colorCard = new VBox(6);
-            colorCard.setPadding(new Insets(9, 10, 9, 10));
-            colorCard.setStyle("-fx-background-color: " + UiKit.toHex(softColor()) + ";"
-                    + "-fx-background-radius: 7; -fx-border-radius: 7;"
-                    + "-fx-border-color: " + UiKit.rgba(ink, 0.18) + "; -fx-border-width: 1;");
-            Label colorCap = UiKit.label("SELECTED SPRITE COLOR", Color.web(theme.getGrid(), 0.66), 10.5, true);
-            activePicker = new ColorPicker(Color.BLACK);
-            stylePicker(activePicker, 118, 30);
-            activePicker.setTooltip(new Tooltip("Pick the color used by the selected sprite"));
-            hexField = UiKit.field(theme, "#000000", 7);
-            hexField.setPrefWidth(96);
-            hexField.setMinWidth(96);
-            hexField.setMaxWidth(96);
-            hexField.setAlignment(Pos.CENTER_LEFT);
-            hexField.setTooltip(new Tooltip("Exact color: #RRGGBB"));
-            HBox colorRow = new HBox(8, activePicker, hexField);
-            colorRow.setAlignment(Pos.CENTER_LEFT);
-            colorHint = UiKit.label("Color is applied to sprite pixels instantly", Color.web(theme.getGrid(), 0.58), 10.5, false);
-            colorHint.setWrapText(true);
-            colorHint.setMaxWidth(240);
-            colorCard.getChildren().addAll(colorCap, colorRow, colorHint);
-
-            activePicker.setOnAction(e -> {
-                if (syncing) return;
-                setPaletteColor(selectedSprite, toHex(activePicker.getValue()));
-            });
-            hexField.setOnAction(e -> commitHexField());
-            hexField.focusedProperty().addListener((o, was, now) -> {
-                if (was && !now) commitHexField();
-            });
-            hexField.textProperty().addListener((o, a, b) -> {
-                if (syncing) return;
-                String t = b == null ? "" : b.trim();
-                if (t.matches("#?[0-9a-fA-F]{6}")) setPaletteColor(selectedSprite, TexturePackIO.normalizeHex(t, null));
-            });
-
-            Label palCap = UiKit.label("PALETTE", Color.web(theme.getGrid(), 0.68), 11.5, true);
-            VBox palList = new VBox(1);
+            Label palCap = UiKit.label("PACK COLORS", Color.web(theme.getGrid(), 0.68), 11.5, true);
+            Label palSub = UiKit.label("Background, grid and signal highlight", Color.web(theme.getGrid(), 0.58), 10.5, false);
+            palSub.setWrapText(true);
+            palSub.setMaxWidth(228);
+            VBox palList = new VBox(2);
             palList.setPadding(new Insets(1, 2, 1, 0));
-            for (String key : TexturePackIO.PALETTE_KEYS) {
+            for (String key : GLOBAL_COLOR_KEYS) {
                 Label k = UiKit.label(key, ink, 11.5, true);
                 k.setPrefWidth(78);
                 k.setMinWidth(78);
                 ColorPicker cp = new ColorPicker(parseColor(palette.get(key), ink));
-                stylePicker(cp, 92, 24);
-                cp.setTooltip(new Tooltip("Palette: " + key));
-                Label hx = UiKit.label(palette.get(key), Color.web(theme.getGrid(), 0.66), 10.5, true);
-                hx.setPrefWidth(58);
+                stylePicker(cp, 70, 26);
+                cp.setTooltip(new Tooltip("Pack color: " + key));
+                Label hx = UiKit.label(TexturePackIO.normalizeHex(palette.get(key), "#000000"),
+                        Color.web(theme.getGrid(), 0.66), 10.5, true);
+                hx.setPrefWidth(56);
                 hx.setAlignment(Pos.CENTER_RIGHT);
-                HBox row = new HBox(5, k, cp, hx);
+                HBox row = new HBox(6, k, cp, hx);
                 row.setAlignment(Pos.CENTER_LEFT);
-                row.setPadding(new Insets(1, 2, 1, 3));
+                row.setPadding(new Insets(2, 2, 2, 3));
                 palettePickers.put(key, cp);
                 paletteHexLabels.put(key, hx);
                 cp.setOnAction(e -> {
@@ -363,17 +372,27 @@ public final class TexturePackEditorDialog {
                 });
                 palList.getChildren().add(row);
             }
-            ScrollPane palScroll = UiKit.scroll(theme);
-            palScroll.setContent(palList);
-            palScroll.setFitToWidth(true);
-            palScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-            palScroll.setPannable(false);
-            palScroll.setStyle("-fx-background: " + UiKit.toHex(bg) + "; -fx-background-color: transparent; -fx-border-color: transparent;");
-            VBox.setVgrow(palScroll, Priority.ALWAYS);
+            VBox packGroup = new VBox(5, palCap, palSub, palList);
+            packGroup.setPadding(new Insets(9, 10, 9, 10));
+            packGroup.setStyle("-fx-background-color: " + UiKit.toHex(softColor()) + ";"
+                    + "-fx-background-radius: 7; -fx-border-radius: 7;"
+                    + "-fx-border-color: " + UiKit.rgba(ink, 0.18) + "; -fx-border-width: 1;");
 
+            Label howCap = UiKit.label("HOW DRAWING WORKS", Color.web(theme.getGrid(), 0.68), 11.5, true);
+            Label how = UiKit.label("Each block has a single color. Pick that color next to the block on the left, "
+                    + "then paint the block's 16\u00D716 shape in the center: painted pixels automatically use "
+                    + "the block's color. Changing the color recolors the block everywhere at once.",
+                    Color.web(theme.getGrid(), 0.62), 10.8, false);
+            how.setWrapText(true);
+            how.setMaxWidth(244);
+            how.setLineSpacing(2);
+            VBox howGroup = new VBox(5, howCap, how);
+
+            Region grow = new Region();
+            VBox.setVgrow(grow, Priority.ALWAYS);
             Label author = UiKit.label("Author: " + palette.getOrDefault("author", "Unknown"),
                     Color.web(theme.getGrid(), 0.58), 10.5, false);
-            right.getChildren().addAll(colorCard, palCap, palScroll, author);
+            right.getChildren().addAll(packGroup, howGroup, grow, author);
             return right;
         }
 
@@ -572,7 +591,7 @@ public final class TexturePackEditorDialog {
         private void refreshPaletteUi() {
             syncing = true;
             try {
-                for (String key : TexturePackIO.PALETTE_KEYS) {
+                for (String key : palettePickers.keySet()) {
                     String hex = TexturePackIO.normalizeHex(palette.get(key), "#000000");
                     palette.put(key, hex);
                     ColorPicker cp = palettePickers.get(key);
@@ -587,21 +606,21 @@ public final class TexturePackEditorDialog {
             refreshColorHint();
         }
 
-        /**
-         * Если тем же цветом окрашены другие спрайты, подсказка в строке палитры перечисляет их:
-         * в паках вроде Classic и gost несколько блоков нередко делят один оттенок.
-         */
+        /** Подсказка: какие ещё блоки используют тот же цвет, что и выбранный. */
         private void refreshPaletteTooltips() {
-            for (String key : TexturePackIO.PALETTE_KEYS) {
-                ColorPicker cp = palettePickers.get(key);
+            for (Map.Entry<String, ColorPicker> en : palettePickers.entrySet()) {
+                String key = en.getKey();
+                ColorPicker cp = en.getValue();
                 if (cp == null) continue;
                 List<String> users = spritesUsing(key);
-                String tip = "Palette: " + key + (users.isEmpty() ? "" : " - sprites: " + String.join(", ", users));
+                boolean block = masks.containsKey(key);
+                String tip = (block ? "Color of " : "Pack color: ") + key
+                        + (users.isEmpty() ? "" : " - blocks: " + String.join(", ", users));
                 cp.setTooltip(new Tooltip(tip));
             }
         }
 
-        /** Имена других спрайтов, которые сейчас окрашены в тот же цвет, что и key. */
+        /** Имена блоков, которые сейчас окрашены в тот же цвет, что и key. */
         private List<String> spritesUsing(String key) {
             List<String> out = new ArrayList<>();
             String hex = TexturePackIO.normalizeHex(palette.get(key), null);
@@ -621,33 +640,22 @@ public final class TexturePackEditorDialog {
                 if (hex.equalsIgnoreCase(TexturePackIO.normalizeHex(palette.get(s), null))) shared.add(displayName(s));
             }
             colorHint.setText(shared.isEmpty()
-                    ? "Color is applied to sprite pixels instantly"
+                    ? "Drawing uses this block's color automatically"
                     : "Same color as " + String.join(", ", shared));
         }
 
         private void syncSelectedColorUi() {
-            if (activePicker == null || hexField == null) return;
             String hex = selectedColorHex();
-            syncing = true;
-            try {
-                activePicker.setValue(parseColor(hex, ink));
-                hexField.setText(hex);
-            } finally {
-                syncing = false;
+            if (selectedSwatch != null) {
+                selectedSwatch.setStyle("-fx-background-color: " + hex + ";"
+                        + "-fx-background-radius: 4; -fx-border-radius: 4;"
+                        + "-fx-border-color: " + UiKit.rgba(ink, 0.45) + "; -fx-border-width: 1;");
             }
+            if (selectedColorLabel != null) selectedColorLabel.setText(hex);
         }
 
         private String selectedColorHex() {
             return TexturePackIO.normalizeHex(palette.get(selectedSprite), "#000000");
-        }
-
-        private void commitHexField() {
-            String t = hexField.getText() == null ? "" : hexField.getText().trim();
-            if (!t.matches("#?[0-9a-fA-F]{6}")) {
-                syncSelectedColorUi();
-                return;
-            }
-            setPaletteColor(selectedSprite, TexturePackIO.normalizeHex(t, "#000000"));
         }
 
         private void setPaletteColor(String key, String hex) {
@@ -661,15 +669,12 @@ public final class TexturePackEditorDialog {
                 if (cp != null) cp.setValue(parseColor(norm, ink));
                 Label hx = paletteHexLabels.get(key);
                 if (hx != null) hx.setText(norm);
-                if (key.equals(selectedSprite)) {
-                    activePicker.setValue(parseColor(norm, ink));
-                    hexField.setText(norm);
-                }
             } finally {
                 syncing = false;
             }
             if (!norm.equalsIgnoreCase(old)) {
                 markDirty();
+                if (key.equals(selectedSprite)) syncSelectedColorUi();
                 redrawCanvas();
                 drawPreview();
                 redrawThumbs();

@@ -114,6 +114,12 @@ public class MainState implements State {
     private int fastToastCircuitId = -1;
     private long fastToastStartNanos = 0L;
     private long fastToastUntilNanos = 0L;
+
+    // Всплывающее подтверждение сохранения карты (Ctrl+S) внизу экрана.
+    private String saveToastText = null;
+    private boolean saveToastError = false;
+    private long saveToastUntilNanos = 0L;
+    private static final long SAVE_TOAST_DURATION_NANOS = 2_500_000_000L;
     private volatile boolean stateExited = false;
 
     // === Countdown перед запуском скрипта ===
@@ -1558,6 +1564,7 @@ public class MainState implements State {
     private void performSave(String mapName) {
         if (MapManager.saveMap(mapName, world)) {
             System.out.println("Map saved: " + mapName);
+            showSaveToast(true);
             javafx.application.Platform.runLater(() -> {
                 if (root.getScene() != null) {
                     Stage stage = (Stage) root.getScene().getWindow();
@@ -1566,7 +1573,26 @@ public class MainState implements State {
             });
         } else {
             System.err.println("Failed to save map: " + mapName);
+            showSaveToast(false);
         }
+    }
+
+    /** Показывает заметное подтверждение сохранения внизу экрана на пару секунд. */
+    private void showSaveToast(boolean ok) {
+        saveToastText = ok ? "MAP SAVED" : "SAVE FAILED";
+        saveToastError = !ok;
+        saveToastUntilNanos = System.nanoTime() + SAVE_TOAST_DURATION_NANOS;
+        requestRender();
+    }
+
+    /** Текст последнего подтверждения сохранения (для тестов). */
+    public String getSaveToastText() {
+        return saveToastText;
+    }
+
+    /** Видимо ли сейчас подтверждение сохранения (для тестов). */
+    public boolean isSaveToastVisible() {
+        return saveToastText != null && System.nanoTime() < saveToastUntilNanos;
     }
 
     @Override
@@ -1576,6 +1602,7 @@ public class MainState implements State {
         stateExited = false;
         fastCompiling.clear();
         fastToastText = null;
+        saveToastText = null;
 
         previewMode = Selection.hasClipboard();
         if (previewMode) {
@@ -1595,6 +1622,7 @@ public class MainState implements State {
         stateExited = true;
         fastCompiling.clear();
         fastToastText = null;
+        saveToastText = null;
         cancelScriptCountdown(true);
         simulationEngine.forceStop();
 
@@ -1793,6 +1821,7 @@ public class MainState implements State {
         }
         drawCircuitFastButtons(gc, now);
         drawFastToast(gc, now);
+        drawSaveToast(gc, now);
     }
 
     // ============================================================
@@ -2108,6 +2137,41 @@ public class MainState implements State {
             gc.setTextAlign(javafx.scene.text.TextAlignment.LEFT);
             gc.setTextBaseline(javafx.geometry.VPos.CENTER);
             gc.fillText(fastToastText, x + 9.0, y + th / 2.0 + 0.5);
+        } finally {
+            gc.restore();
+        }
+    }
+
+    /** Подтверждение сохранения: сплошная плашка внизу по центру, гаснет за 0.35 с до конца. */
+    private void drawSaveToast(GraphicsContext gc, long now) {
+        if (saveToastText == null || now >= saveToastUntilNanos) return;
+        double cw = renderer.getCanvas().getWidth();
+        double ch = renderer.getCanvas().getHeight();
+        if (cw <= 0 || ch <= 0) return;
+        double remain = saveToastUntilNanos - now;
+        double alpha = Math.min(1.0, remain / 350_000_000.0);
+        ColorConfig colors = SpriteManager.getInstance().getColors();
+        Color accent = saveToastError ? Color.web(colors.getPower()) : Color.web(colors.getSignalOn());
+        String text = saveToastText;
+        gc.save();
+        try {
+            gc.setFont(Font.font("Monospaced", FontWeight.BOLD, 15));
+            double tw = text.length() * 9.2 + 38.0;
+            double th = 40.0;
+            double x = Math.max(10.0, (cw - tw) / 2.0);
+            double y = Math.max(24.0, ch - 72.0);
+            gc.setGlobalAlpha(alpha);
+            gc.setFill(Color.color(0, 0, 0, 0.28));
+            gc.fillRoundRect(x + 2, y + 3, tw, th, 10, 10);
+            gc.setFill(accent);
+            gc.fillRoundRect(x, y, tw, th, 10, 10);
+            gc.setStroke(Color.web(colors.getGrid(), 0.9));
+            gc.setLineWidth(1.5);
+            gc.strokeRoundRect(x + 0.75, y + 0.75, tw - 1.5, th - 1.5, 10, 10);
+            gc.setFill(UiKit.contrastOn(accent));
+            gc.setTextAlign(javafx.scene.text.TextAlignment.CENTER);
+            gc.setTextBaseline(javafx.geometry.VPos.CENTER);
+            gc.fillText(text, x + tw / 2.0, y + th / 2.0 + 0.5);
         } finally {
             gc.restore();
         }
